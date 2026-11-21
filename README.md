@@ -48,7 +48,7 @@ python3 dune/publish.py --dry-run   # preview dashboard query updates (no API ca
 | `sync_dune.py` | Sync script (fetch, transform, upload) |
 | `dune/` | Saved dashboard SQL, `publish.py`, and `ids.json` (Dune IDs; keep it, or reruns create duplicates) |
 | `test_*.py` | Offline unit tests |
-| `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`; add `VALIDATOR_API_KEY` for the next step) |
+| `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, `VALIDATOR_API_KEY`) |
 | `AGENTS.md`, `CLAUDE.md`, `taostats.md` | Detailed context for contributors and AI agents |
 
 ## Next step: Validator data
