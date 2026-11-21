@@ -8,8 +8,9 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.taostats_sn8_pool_history  daily pool snapshots
   <ns>.taostats_sn8_snapshot      1 row: latest pool + 24h market aggregates
   <ns>.taostats_sn8_alpha_burns   every SN8 burn_alpha call (cached locally, fetched incrementally)
-  <ns>.vanta_reserve_payouts      SN8 alpha transfers out of the Vanta Trading reserve wallet since PAYOUTS_SINCE,
-                                  excluding internal wallets
+  <ns>.vanta_payouts              Vanta's official on-chain trader payouts (USD) since PAYOUTS_SINCE, from VERIFY_URL
+  <ns>.vanta_reserve_outflows     SN8 alpha transfers out of the reserve wallet since PAYOUTS_SINCE, internal wallets
+                                  excluded. Treasury movements, NOT trader payouts (those are mostly USDC on Base).
   <ns>.vanta_reserve_snapshot     1 row: current reserve balance (alpha, TAO, USD)
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env).
 """
@@ -37,6 +38,8 @@ INTERNAL = {                                                    # transfers to t
 # Labelled, still counted as payouts (pending confirmation from the Vanta team, 2026-11-21):
 DISTRIBUTION = "5FX6TJDEeJ2yYfC7uhaVDE6tBo6aAGNhfpHkeCJHFH5oEhk2"  # primary Vanta Trading alpha distribution wallet
 PAYOUTS_SINCE = "2026-06-01"
+VERIFY_URL = "https://www.vantatrading.io/verify.json"  # Vanta's public payout ledger (crypto rail), no key needed
+VERIFY_RETRIES = 3      # retries on network errors / 429 / 5xx, backoff 15s, 30s, 45s
 
 
 def load_dotenv():
@@ -108,13 +111,26 @@ def paged(path, params, max_pages=100):
 
 
 # ---------------- Dune ----------------
+DUNE_GAP = 2.0          # seconds between Dune upload calls (free plan 429s on bursts)
+_last_dune = [0.0]
+
+
 def dune(method, path, **kw):
     h = kw.pop("headers", {})
     h["X-DUNE-API-KEY"] = os.environ["DUNE_API_KEY"]
-    r = requests.request(method, DUNE + path, headers=h, timeout=120, **kw)
-    if r.status_code >= 300:
-        raise RuntimeError(f"Dune {method} {path} -> HTTP {r.status_code}: {r.text[:400]}")
-    return r.json() if r.text else {}
+    for attempt in range(MAX_429_RETRIES + 1):
+        wait = DUNE_GAP - (time.time() - _last_dune[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_dune[0] = time.time()
+        r = requests.request(method, DUNE + path, headers=h, timeout=120, **kw)
+        if r.status_code == 429 and attempt < MAX_429_RETRIES:
+            log.warning("429 from Dune on %s %s, backing off 60s (attempt %d)", method, path, attempt + 1)
+            time.sleep(60)
+            continue
+        if r.status_code >= 300:
+            raise RuntimeError(f"Dune {method} {path} -> HTTP {r.status_code}: {r.text[:400]}")
+        return r.json() if r.text else {}
 
 
 def replace_table(name, description, schema, rows):
@@ -163,7 +179,7 @@ def fetch_snapshot():
     }]
 
 
-def fetch_payouts():
+def fetch_outflows():
     since = calendar.timegm(time.strptime(PAYOUTS_SINCE, "%Y-%m-%d"))
     rows = paged("/v1/subnets/stake-events", {"coldkey": RESERVE, "netuid": NETUID, "is_transfer": "true",
                                               "timestamp_start": since, "order_dir": "asc"})
@@ -174,6 +190,34 @@ def fetch_payouts():
         "tao_value": rao(d.get("amount")), "usd_value": num(d.get("usd")), "alpha_price_tao": num(d.get("alpha_price_in_tao")),
     } for d in rows if d["action"] == "unstake" and d.get("transfer_address") and d["transfer_address"] not in INTERNAL]
     return sorted({r["extrinsic_id"] + r["hotkey"]: r for r in out}.values(), key=lambda r: (r["block_number"], r["extrinsic_id"]))
+
+
+def fetch_vanta_payouts():
+    for attempt in range(VERIFY_RETRIES + 1):  # single source of the dashboard's payouts: retry blips
+        try:
+            r = requests.get(VERIFY_URL, headers={"accept": "application/json"}, timeout=60)
+        except requests.RequestException as e:
+            if attempt == VERIFY_RETRIES:
+                raise RuntimeError(f"{VERIFY_URL}: {e}") from e
+            log.warning("%s: %s, retrying in %ds", VERIFY_URL, e, 15 * (attempt + 1))
+        else:
+            if r.status_code != 429 and r.status_code < 500 or attempt == VERIFY_RETRIES:
+                break
+            log.warning("%s -> HTTP %s, retrying in %ds", VERIFY_URL, r.status_code, 15 * (attempt + 1))
+        time.sleep(15 * (attempt + 1))
+    if r.status_code != 200:
+        raise RuntimeError(f"{VERIFY_URL} -> HTTP {r.status_code}: {r.text[:300]}")
+    j = r.json()
+    if not j.get("ok"):
+        raise RuntimeError(f"{VERIFY_URL}: ok=false")
+    out = [{
+        "ts": ts(d["date_paid"]), "amount_usd": num(d["amount_usd"]), "network": d.get("network"),
+        "asset": d.get("asset"), "tx_hash": d["tx_hash"], "explorer_url": d.get("explorer_url"),
+        "subaccount_id": d.get("subaccount_id"), "subaccount_url": d.get("subaccount_url"),
+    } for d in j.get("payouts") or []
+        # on-chain only: 'reference'/'withheld' rows have no tx hash and can't be verified
+        if d.get("status") == "onchain" and d.get("tx_hash") and d["date_paid"][:10] >= PAYOUTS_SINCE]
+    return sorted({(r["tx_hash"], r["subaccount_id"], r["amount_usd"], r["ts"]): r for r in out}.values(), key=lambda r: r["ts"])  # one tx can pay several subaccounts
 
 
 def fetch_reserve():
@@ -240,6 +284,8 @@ BURN_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsi
                col("coldkey", V, False), col("alpha_burned", D, False), col("tao_value", D)]
 PAYOUT_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("recipient", V, False),
                  col("hotkey", V), col("alpha", D, False), col("tao_value", D), col("usd_value", D), col("alpha_price_tao", D)]
+VPAYOUT_SCHEMA = [col("ts", T, False), col("amount_usd", D, False), col("network", V), col("asset", V),
+                  col("tx_hash", V, False), col("explorer_url", V), col("subaccount_id", V), col("subaccount_url", V)]
 RESERVE_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("wallet", V)] + [col(c, D) for c in (
     "alpha_balance", "alpha_value_tao", "alpha_price_tao", "free_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
 
@@ -259,21 +305,23 @@ def main():
         snap = fetch_snapshot()
         hist = fetch_pool_history()
         burns = fetch_burns(full)
-        payouts = fetch_payouts()
+        payouts = fetch_vanta_payouts()
+        outflows = fetch_outflows()
         reserve = fetch_reserve()
-        log.info("fetched: payouts=%d (%s..%s) reserve alpha=%.1f usd=%.0f", len(payouts),
-                 payouts[0]["ts"] if payouts else None, payouts[-1]["ts"] if payouts else None,
-                 reserve[0]["alpha_balance"], reserve[0]["total_usd"])
+        log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
+                 len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
+                 payouts[-1]["ts"] if payouts else None, len(outflows), reserve[0]["alpha_balance"], reserve[0]["total_usd"])
         log.info("fetched: snapshot=%d pool_history=%d (%s..%s) burns=%d (%s..%s)", len(snap), len(hist),
                  hist[0]["ts"] if hist else None, hist[-1]["ts"] if hist else None, len(burns),
                  burns[0]["ts"] if burns else None, burns[-1]["ts"] if burns else None)
-        if not hist or not burns or not payouts or not reserve[0]["alpha_balance"]:
+        if not hist or not burns or not payouts or not outflows or not reserve[0]["alpha_balance"]:
             raise RuntimeError("empty dataset from Taostats; refusing to clear Dune tables")
         names = [
             replace_table("taostats_sn8_snapshot", "SN8 Vanta latest pool + 24h market (Taostats). TAO units.", SNAP_SCHEMA, snap),
             replace_table("taostats_sn8_pool_history", "SN8 Vanta daily alpha pool snapshots (Taostats). TAO/alpha units.", POOL_SCHEMA, hist),
             replace_table("taostats_sn8_alpha_burns", "SN8 Vanta burn_alpha calls (Taostats /v1/subnets/burns). alpha units.", BURN_SCHEMA, burns),
-            replace_table("vanta_reserve_payouts", f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events).", PAYOUT_SCHEMA, payouts),
+            replace_table("vanta_payouts", f"Vanta Trading official on-chain trader payouts in USD since {PAYOUTS_SINCE} (USDC on Base + SN8 on Bittensor), from {VERIFY_URL}.", VPAYOUT_SCHEMA, payouts),
+            replace_table("vanta_reserve_outflows", f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events). Treasury movements, not trader payouts.", PAYOUT_SCHEMA, outflows),
             replace_table("vanta_reserve_snapshot", "Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA, reserve),
         ]
     except Exception as e:
