@@ -2,7 +2,7 @@
 """Sync Bittensor SN8 (Vanta) data from Taostats (new /v1 API) into Dune uploaded tables.
 
 Usage: python3 sync_dune.py [--full]
-Env:   TAOSTATS_API_KEY, DUNE_API_KEY (required)
+Env:   TAOSTATS_API_KEY, DUNE_API_KEY (required); VALIDATOR_API_KEY (optional: without it the validator table is skipped)
        DUNE_NAMESPACE (default blockchain_explorators), DUNE_PRIVATE (default 0; private uploads return 402 on this Dune plan)
 Tables (full-replace each run, so reruns never duplicate):
   <ns>.taostats_sn8_pool_history  daily pool snapshots
@@ -12,6 +12,7 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.vanta_reserve_outflows     SN8 alpha transfers out of the reserve wallet since PAYOUTS_SINCE, internal wallets
                                   excluded. Treasury movements, NOT trader payouts (those are mostly USDC on Base).
   <ns>.vanta_reserve_snapshot     1 row: current reserve balance (alpha, TAO, USD)
+  <ns>.vanta_network_snapshot     1 row: total traders + 30-day trading volume (Vanta validator API; skipped if it fails)
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env).
 """
 import calendar, json, logging, os, sys, time
@@ -40,6 +41,9 @@ DISTRIBUTION = "5FX6TJDEeJ2yYfC7uhaVDE6tBo6aAGNhfpHkeCJHFH5oEhk2"  # primary Van
 PAYOUTS_SINCE = "2026-06-01"
 VERIFY_URL = "https://www.vantatrading.io/verify.json"  # Vanta's public payout ledger (crypto rail), no key needed
 VERIFY_RETRIES = 3      # retries on network errors / 429 / 5xx, backoff 15s, 30s, 45s
+VALIDATOR_URL = "https://validator.mainnet.vantatrading.io"  # override with env VALIDATOR_URL; see docs/validator_api.md
+DAY_MS = 86_400_000
+MAX_VALIDATOR_LAG_H = 72  # tier-0 positions lag ~24 h; older than this means the validator data is stale: skip
 
 
 def load_dotenv():
@@ -235,6 +239,58 @@ def fetch_reserve():
     }]
 
 
+def validator(path, params=None):
+    base = os.environ.get("VALIDATOR_URL") or VALIDATOR_URL
+    for attempt in range(3):  # 2 retries on network errors / 429 / 5xx, 30s apart
+        try:
+            r = requests.get(base + path, params=params, timeout=(15, 300),
+                             headers={"Authorization": "Bearer " + os.environ["VALIDATOR_API_KEY"]})
+        except requests.RequestException as e:
+            if attempt == 2:
+                raise RuntimeError(f"validator {path}: {e}") from e
+        else:
+            if r.status_code == 200:
+                return r.json()
+            if (r.status_code != 429 and r.status_code < 500) or attempt == 2:
+                raise RuntimeError(f"validator {path} -> HTTP {r.status_code}: {r.text[:200]}")
+        log.warning("validator %s failed, retrying in 30s", path)
+        time.sleep(30)
+
+
+def network_snapshot(collateral, positions, now_ms):
+    """Aggregates only. total_traders = entity subaccounts (hotkeys '<entity>_<n>') with a collateral record,
+    eliminated included (Vanta's "Traders Over Time"). volume_30d_usd = sum of |order value| (USD notional) over the
+    30 days ending at the newest order in the tier-0 positions file (which withholds the last 24 h)."""
+    traders = sum("_" in hk for hk in collateral["data"])
+    orders = {o["order_uuid"]: o for m in positions.values() for p in m.get("positions") or [] for o in p.get("orders") or []
+              if o.get("order_uuid") and o.get("processed_ms")}  # malformed orders are ignored, not fatal
+    end = max((o["processed_ms"] for o in orders.values()), default=0)
+    start = end - 30 * DAY_MS
+    vol = sum(abs(o.get("value") or 0) for o in orders.values() if start < o["processed_ms"] <= end)
+    iso = lambda ms: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ms / 1000))
+    return [{"total_traders": traders, "volume_30d_usd": vol, "volume_window_start": iso(start),
+             "volume_window_end": iso(end), "data_lag_hours": round((now_ms - end) / 3.6e6, 1), "synced_at": iso(now_ms)}]
+
+
+def fetch_network_snapshot():
+    """None if the validator API is unavailable or returns nothing usable, so the caller skips only this table."""
+    if not os.environ.get("VALIDATOR_API_KEY"):
+        log.warning("VALIDATOR_API_KEY not set: skipping vanta_network_snapshot")
+        return None
+    try:
+        rows = network_snapshot(validator("/collateral/"), validator("/miner-positions", {"tier": 0}), time.time() * 1000)
+    except Exception as e:
+        log.warning("validator API failed, skipping vanta_network_snapshot (last good data kept): %s", e)
+        return None
+    if not rows[0]["total_traders"] or not rows[0]["volume_30d_usd"]:
+        log.warning("validator API returned empty data, skipping vanta_network_snapshot: %s", rows[0])
+        return None
+    if rows[0]["data_lag_hours"] > MAX_VALIDATOR_LAG_H:
+        log.warning("validator data is stale (%.0f h old), skipping vanta_network_snapshot", rows[0]["data_lag_hours"])
+        return None
+    return rows
+
+
 def burn_key(d):
     return f'{d["block_number"]}|{d.get("extrinsic_id")}|{d["hotkey"]}|{d["coldkey"]}|{d["amount"]}'
 
@@ -286,6 +342,8 @@ PAYOUT_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrin
                  col("hotkey", V), col("alpha", D, False), col("tao_value", D), col("usd_value", D), col("alpha_price_tao", D)]
 VPAYOUT_SCHEMA = [col("ts", T, False), col("amount_usd", D, False), col("network", V), col("asset", V),
                   col("tx_hash", V, False), col("explorer_url", V), col("subaccount_id", V), col("subaccount_url", V)]
+NETWORK_SCHEMA = [col("total_traders", I, False), col("volume_30d_usd", D, False), col("volume_window_start", T),
+                  col("volume_window_end", T), col("data_lag_hours", D), col("synced_at", T, False)]
 RESERVE_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("wallet", V)] + [col(c, D) for c in (
     "alpha_balance", "alpha_value_tao", "alpha_price_tao", "free_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
 
@@ -308,6 +366,7 @@ def main():
         payouts = fetch_vanta_payouts()
         outflows = fetch_outflows()
         reserve = fetch_reserve()
+        network = fetch_network_snapshot()  # validator API: None = skip only this table
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
                  len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
                  payouts[-1]["ts"] if payouts else None, len(outflows), reserve[0]["alpha_balance"], reserve[0]["total_usd"])
@@ -324,6 +383,9 @@ def main():
             replace_table("vanta_reserve_outflows", f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events). Treasury movements, not trader payouts.", PAYOUT_SCHEMA, outflows),
             replace_table("vanta_reserve_snapshot", "Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA, reserve),
         ]
+        if network:
+            log.info("fetched: network %s", network[0])
+            names.append(replace_table("vanta_network_snapshot", "Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA, network))
     except Exception as e:
         log.exception("sync FAILED: %s", e)
         return 1

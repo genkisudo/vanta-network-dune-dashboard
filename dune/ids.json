@@ -12,5 +12,9 @@
     "viz_id": 13221011
   },
   "dashboard_id": 223302,
-  "dashboard_url": "https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve"
+  "dashboard_url": "https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve",
+  "network": {
+    "query_id": 9168488,
+    "viz_id": 13221476
+  }
 }

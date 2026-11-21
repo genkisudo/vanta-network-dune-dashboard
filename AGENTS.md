@@ -18,7 +18,7 @@ python3 sync_dune.py --full   # ignore the local burns cache and backfill everyt
 ```
 Optional env: `DUNE_NAMESPACE` (default `blockchain_explorators`), `DUNE_PRIVATE` (default `0`).
 Dependency: `requests` (Python 3).
-Tests (offline, mocked, <1 s): `python3 -m unittest -v test_sync_dune test_publish`. They cover unit conversion, the payout and outflow filters, verify.json retries, reserve sums, rate-limit spacing and 429 retries, and the empty-data safety check. Exit codes: 0 ok, 1 sync failed, 2 missing env var.
+Tests (offline, mocked, <1 s): `python3 -m unittest -v test_sync_dune test_publish`. They cover unit conversion, the payout and outflow filters, verify.json retries, reserve sums, rate-limit spacing and 429 retries, the empty-data safety check, and the validator table (trader count, 30-day volume window, skip on missing key / API failure / empty or stale data). Exit codes: 0 ok, 1 sync failed, 2 missing env var.
 
 ## Output tables (Dune)
 Each run **fully replaces** every table (create-if-missing → clear → insert NDJSON), so reruns never duplicate rows.
@@ -30,6 +30,7 @@ Each run **fully replaces** every table (create-if-missing → clear → insert 
 | `dune.blockchain_explorators.taostats_sn8_alpha_burns` | Every SN8 `burn_alpha` call: ts, block, extrinsic_id, hotkey, coldkey, alpha_burned, tao_value | `/v1/subnets/burns` |
 | `dune.blockchain_explorators.vanta_payouts` | Vanta's official on-chain trader payouts since 2026-06-01: ts, amount_usd, network, asset, tx_hash, explorer_url, subaccount_id, subaccount_url. Mostly USDC on Base, some SN8 on Bittensor | `verify.json` (no key) |
 | `dune.blockchain_explorators.vanta_reserve_outflows` | SN8 alpha transfers out of the reserve since 2026-06-01, internal wallets excluded: ts, block, extrinsic_id, recipient, hotkey, alpha, tao_value, usd_value (at transfer time), alpha_price_tao. Treasury movements, **not** trader payouts | `/v1/subnets/stake-events` (`coldkey=reserve`, `is_transfer=true`) |
+| `dune.blockchain_explorators.vanta_network_snapshot` | 1 row: `total_traders` (entity subaccounts with a collateral record, eliminated included; Vanta's "Traders Over Time"), `volume_30d_usd` (Σ\|order value\| over the 30 days ending at the newest order; tier-0 data lags 24 h), `volume_window_start/end`, `data_lag_hours`, `synced_at`. **Skipped (left untouched) if the validator API fails or `VALIDATOR_API_KEY` is unset** | validator `/collateral/`, `/miner-positions?tier=0` (23 MB gzip, ~1 GB RAM) |
 | `dune.blockchain_explorators.vanta_reserve_snapshot` | 1 row: reserve SN8 alpha balance, its TAO value, free TAO, TAO/USD price, total USD | `/v1/accounts/{address}`, `/v1/price?asset=tao` |
 
 ### Payout definition
@@ -42,10 +43,10 @@ Each run **fully replaces** every table (create-if-missing → clear → insert 
 
 ## Dashboard (saved on Dune, reproducible)
 Public dashboard: https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve (id 223302, created 2026-11-21).
-- `dune/*.sql` holds the saved queries, one file per query: `kpis.sql` (payout count, subaccounts paid, total/avg/median/largest/last-30-days in USD, plus the reserve in SN8 and USDC), `top_payouts.sql`, `last_payouts.sql`.
-- `dune/publish.py` publishes them with the `dune` CLI: it creates each query, a table viz per query, and the dashboard only if they are missing. Otherwise it runs `dune query update` with the SQL. IDs are kept in `dune/ids.json` (query 9168090/9168092/9168094, viz 13221006/13221008/13221011). Don't delete it, or reruns create duplicates.
+- `dune/*.sql` holds the saved queries, one file per query: `network.sql` (total traders + 30-day volume, from `vanta_network_snapshot`), `kpis.sql` (payout count, subaccounts paid, total/avg/median/largest/last-30-days in USD, plus the reserve in SN8 and USDC), `top_payouts.sql`, `last_payouts.sql`.
+- `dune/publish.py` publishes them with the `dune` CLI: it creates each query, a table viz per query, and the dashboard only if they are missing. Otherwise it runs `dune query update` with the SQL. IDs are kept in `dune/ids.json` (kpis 9168090, network 9168488, top_payouts 9168092, last_payouts 9168094; viz 13221006/13221476/13221008/13221011). Don't delete it, or reruns create duplicates.
   - `python3 dune/publish.py --dry-run` prints the planned calls (0 API calls).
-  - `python3 dune/publish.py kpis` updates one query (1 call). With no args it updates all 3 (3 calls). Creating from scratch is 7 calls.
+  - `python3 dune/publish.py kpis` updates one query (1 call). With no args it updates all 4 (4 calls). Creating from scratch is 9 calls.
   - `--viz` also pushes each table's column options (+1 call per query). `--dashboard` re-sends the intro text and all widgets, because Dune replaces ALL widgets on update (+1 call). Example: `publish.py --dashboard none` makes only the dashboard call.
   - Calls are spaced `GAP` = 10 s apart.
 - The median is exact (sorted array), not `approx_percentile`.
@@ -54,7 +55,7 @@ Public dashboard: https://dune.com/blockchain_explorators/vanta-trading-payouts-
 - To add a widget: add `dune/<key>.sql` and an entry in `QUERIES` in `publish.py`, run `publish.py <key>` (creates the query and viz), then `publish.py --dashboard none` to place it.
 - The old Dune table `vanta_reserve_payouts` (alpha-outflow definition) was deleted on 2026-11-21 (`DELETE /v1/uploads/...`). Other tables in the `blockchain_explorators` namespace (`dm_*`, `raw_node_fills_*`) belong to other projects, so never clear or delete them.
 
-Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_history 625 rows (2025-02-14 → 2026-11-02), alpha_burns 3,556 rows (2026-01-31 → 2026-11-02), 7 Taostats calls, 89 s. 2026-11-21: first run with the payouts/reserve tables, OK in 150 s with 12 Taostats calls: payouts 381 rows, reserve 1 row. It found 381 payouts (2026-08-10 → 2026-11-21, 165 recipients) and a reserve of ~29.7k α (~$204k).
+Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_history 625 rows (2025-02-14 → 2026-11-02), alpha_burns 3,556 rows (2026-01-31 → 2026-11-02), 7 Taostats calls, 89 s. 2026-11-21: first run with the payouts/reserve tables, OK in 150 s with 12 Taostats calls: payouts 381 rows, reserve 1 row. 2026-11-21 (later): first run with `vanta_network_snapshot`, OK in 251 s (12 Taostats calls, one Dune 429 absorbed by the 60 s backoff): 5,729 traders, $2.46B 30-day volume (2026-10-21 → 2026-11-20, lag 24.1 h); verified with `dune query run 9168488`. The earlier run found 381 payouts (2026-08-10 → 2026-11-21, 165 recipients) and a reserve of ~29.7k α (~$204k).
 
 ## Units and conversions
 - Taostats returns TAO/alpha amounts in **rao** (1 TAO = 1e9 rao); `rao()` divides by 1e9 using `Decimal`.
@@ -74,6 +75,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `sync_dune.py` — the sync script (only code that matters).
 - `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`.
 - `test_publish.py` — offline tests for `dune/publish.py`.
+- `docs/validator_api.md` — Vanta validator REST API field notes (probed 2026-11-21): endpoints, errors, sizes, freshness, matches with Vanta's metrics page.
 - `test_sync_dune.py` — offline unit tests.
 - `.env` — API keys: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, and `VALIDATOR_API_KEY` for the validator data step (never commit or print).
 - `sync.log` — run log (appends each run).
@@ -85,6 +87,8 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 
 ## Next step: Validator data
 Add Vanta network metrics from the **Vanta validator REST API**, using the user's validator API key. These are the same kinds of figures Payout Junction shows next to payouts (payoutjunction.com/firms/vanta-trading). Not started yet.
+
+**Probe results (2026-11-21):** see `docs/validator_api.md`. **MVP built (2026-11-21):** `fetch_network_snapshot()` → `vanta_network_snapshot` (total traders + 30-day volume). First live fetch: 5,729 traders, $2.46B (2026-10-21 → 2026-11-20); Vanta's page showed 5,704 and $2.33B (its window and timing differ). Synced and on the dashboard (widget "Network: traders & 30-day volume", query 9168488). Safeguards: skipped if the key is missing, the API fails, the data is empty, or the newest order is older than `MAX_VALIDATOR_LAG_H` (72 h); malformed orders are ignored. Pass rate and elimination reasons are on hold.
 
 **Source.** `https://validator.mainnet.vantatrading.io`, header `Authorization: Bearer <key>`. Reference: `/Users/genkisudo/Documents/vanta/docs/learn_validator_api.md` (endpoints, auth, tiers) and `dune_plan.md` (table plan). The key is **tier 0**, so position data has a **24 h delay**. Aggregates are unaffected.
 
@@ -111,6 +115,24 @@ Add Vanta network metrics from the **Vanta validator REST API**, using the user'
 5. Cross-check against Payout Junction, as was done for payouts.
 
 **Rules.** Publish **aggregates only**: no per-trader positions or P&L, per Vanta's terms (`dune_plan.md`). Account-level status rows are okay only if they hold no positions. Keep the same safety check: abort before clearing Dune tables if a validator fetch comes back empty. **If the validator API fails, skip only the validator tables** (decided 2026-11-21). Log a warning, leave those Dune tables untouched (keep the last good data, never clear them), and keep updating payouts, reserve and the SN8 tables as normal. The run exits 0. Taostats or `verify.json` failures still fail the whole run, as before.
+
+## Planned: dbt + Prefect (not started)
+The project will probably move to **dbt** (modelling) and **Prefect** (orchestration). Nothing is set up yet; this is the target shape so new code doesn't fight it.
+
+**Why.** Today one script does extract, transform and load, and Dune SQL holds the metric logic (`dune/*.sql`). That's fine for 7 tables, but metric definitions (pass rate, 30-day volume, reserve) are spread between Python and SQL, there are no data tests, and scheduling/retries live in a GitHub Actions cron plus hand-written retry loops.
+
+**Target split.**
+| Layer | Tool | What moves there |
+|---|---|---|
+| Extract + load raw | Python tasks in **Prefect** flows | `fetch_*` functions become `@task`s with Prefect retries (replacing the hand-written 429/5xx loops) and the "skip only the validator tables" rule as a separate subflow that may fail without failing the run |
+| Raw storage | DuckDB/Parquet locally, or a warehouse (BigQuery/Postgres) | Untouched API responses with `ingested_at`, which also gives history (daily trader counts, volume over time) instead of 1-row snapshots |
+| Transform + test | **dbt** | `stg_*` models (one per source: taostats, verify.json, validator) → `fct_payouts`, `fct_network_daily`, `kpis`. dbt tests: `not_null`, `unique` on tx_hash+subaccount, freshness on `synced_at`, row-count and accepted-range checks (replace the in-script empty-data check) |
+| Publish | Prefect task | Upload the final dbt models to Dune (same `replace_table` upload API), then optionally `publish.py` |
+| Schedule + alerts | **Prefect** deployment | Daily schedule, retries, run history, failure notifications; GitHub Actions keeps only the offline tests |
+
+**Constraints to keep.** Dune stays the public dashboard (it doesn't index Bittensor, so we still upload). Free-plan limits stay: Taostats ~5 calls/min, Dune about 10 CLI calls a session, private uploads 402. Publish aggregates only from the validator API. dbt can't run *on* Dune uploads (no dbt adapter for Dune's upload API), so dbt runs on our own store and Dune gets the finished tables.
+
+**Order of work (when started).** 1) Wrap the current fetchers as Prefect tasks without changing behaviour. 2) Land raw JSON + a local DuckDB. 3) Port the Python transforms to dbt staging models with tests. 4) Move `dune/*.sql` metric logic into dbt marts, keeping the Dune queries as thin `SELECT`s. 5) Replace the GitHub cron with a Prefect deployment.
 
 ## Ideas / not done
 - Scheduler: GitHub Actions `.github/workflows/sync.yml` runs daily at 06:00 UTC plus on manual dispatch (repo `genkisudo/vanta-network-dune-dashboard`, private; secrets `TAOSTATS_API_KEY`, `DUNE_API_KEY`, `VALIDATOR_API_KEY`). It runs the tests, restores `state/` (the burns cache) with `actions/cache` (a new key per run, restored by prefix), then runs `sync_dune.py` incrementally. If the cache is missing it backfills in full. The first run (`--full`, no cache, 2026-11-21) took 424 s with 33 Taostats calls and no 429s. It doesn't touch the Dune queries or dashboard.

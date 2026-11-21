@@ -34,6 +34,7 @@ jobs:
         env:
           TAOSTATS_API_KEY: ${{ secrets.TAOSTATS_API_KEY }}
           DUNE_API_KEY: ${{ secrets.DUNE_API_KEY }}
+          VALIDATOR_API_KEY: ${{ secrets.VALIDATOR_API_KEY }}
         run: python sync_dune.py
       - name: Upload log
         if: always()

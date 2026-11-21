@@ -210,9 +210,69 @@ class SafetyCheck(unittest.TestCase):
                 mock.patch.object(s, "fetch_vanta_payouts", return_value=[]), \
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)
         d.assert_not_called()
+
+
+DAY = s.DAY_MS
+
+
+def order(uuid, t, value):
+    return {"order_uuid": uuid, "processed_ms": t, "value": value}
+
+
+class Network(unittest.TestCase):
+    END = 100 * DAY
+
+    def positions(self):
+        return {"5A_1": {"positions": [{"orders": [order("a", self.END, 100.0), order("b", self.END - 29 * DAY, -50.0)]}]},
+                "5B": {"positions": [{"orders": [order("c", self.END - 31 * DAY, 1000.0)]},     # outside window
+                                     {"orders": [order("a", self.END, 100.0)]}]},              # duplicate uuid
+                "5C_2": {"positions": []}}
+
+    def test_traders_and_volume(self):
+        coll = {"data": {"5A_1": [], "5A_2": [], "5B": [], "5C_7": []}}
+        r = s.network_snapshot(coll, self.positions(), self.END + DAY)[0]
+        self.assertEqual(r["total_traders"], 3)              # subaccounts only (hotkey contains '_')
+        self.assertEqual(r["volume_30d_usd"], 150.0)         # |value|, deduped, 30 days ending at newest order
+        self.assertEqual(r["data_lag_hours"], 24.0)
+        self.assertEqual(r["volume_window_end"], "1970-04-11T00:00:00Z")
+
+    def test_malformed_orders_ignored(self):
+        pos = {"5A_1": {"positions": [{"orders": [order("a", self.END, 10.0), {"value": 99.0}, {"order_uuid": "x", "value": 5}]}]}}
+        self.assertEqual(s.network_snapshot({"data": {"5A_1": []}}, pos, self.END)[0]["volume_30d_usd"], 10.0)
+
+    def test_stale_data_skips(self):
+        stale = {"5A_1": {"positions": [{"orders": [order("a", 1, 10.0)]}]}}
+        with mock.patch.dict(s.os.environ, {"VALIDATOR_API_KEY": "k"}), \
+                mock.patch.object(s, "validator", side_effect=[{"data": {"5A_1": []}}, stale]):
+            self.assertIsNone(s.fetch_network_snapshot())
+
+    def test_no_key_skips(self):
+        with mock.patch.dict(s.os.environ, {}, clear=True), mock.patch.object(s, "validator") as v:
+            self.assertIsNone(s.fetch_network_snapshot())
+        v.assert_not_called()
+
+    def test_api_failure_skips(self):
+        with mock.patch.dict(s.os.environ, {"VALIDATOR_API_KEY": "k"}), \
+                mock.patch.object(s, "validator", side_effect=RuntimeError("503")):
+            self.assertIsNone(s.fetch_network_snapshot())
+
+    def test_empty_data_skips(self):
+        with mock.patch.dict(s.os.environ, {"VALIDATOR_API_KEY": "k"}), \
+                mock.patch.object(s, "validator", side_effect=[{"data": {}}, {}]):
+            self.assertIsNone(s.fetch_network_snapshot())
+
+    def test_validator_retries_5xx_not_4xx(self):
+        with mock.patch.dict(s.os.environ, {"VALIDATOR_API_KEY": "k"}), mock.patch.object(s.time, "sleep"):
+            with mock.patch.object(s.requests, "get", side_effect=[Resp(503), Resp(200, {"ok": 1})]) as g:
+                self.assertEqual(s.validator("/x"), {"ok": 1})
+            self.assertEqual(g.call_count, 2)
+            with mock.patch.object(s.requests, "get", return_value=Resp(403)) as g:
+                self.assertRaises(RuntimeError, s.validator, "/x")
+            self.assertEqual(g.call_count, 1)
 
 
 if __name__ == "__main__":

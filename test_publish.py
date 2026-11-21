@@ -33,16 +33,16 @@ class Publish(unittest.TestCase):
 
     def test_first_run_creates_everything_once(self):
         self.run_main()
-        self.assertEqual(len(self.calls), 7)
+        self.assertEqual(len(self.calls), 9)
         self.assertEqual(self.calls[-1], ("dashboard", "create"))
         ids = json.load(open(self.tmp))
-        self.assertEqual(set(ids), {"kpis", "top_payouts", "last_payouts", "dashboard_id", "dashboard_url"})
+        self.assertEqual(set(ids), {"kpis", "network", "top_payouts", "last_payouts", "dashboard_id", "dashboard_url"})
 
     def test_rerun_only_updates_sql(self):
         self.run_main()
         self.calls.clear()
         self.run_main()
-        self.assertEqual(self.calls, [("query", "update")] * 3)
+        self.assertEqual(self.calls, [("query", "update")] * 4)
 
     def test_single_key_update(self):
         self.run_main()
