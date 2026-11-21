@@ -75,7 +75,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`.
 - `test_publish.py` — offline tests for `dune/publish.py`.
 - `test_sync_dune.py` — offline unit tests.
-- `.env` — API keys (never commit or print).
+- `.env` — API keys: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, and `VALIDATOR_API_KEY` for the validator data step (never commit or print).
 - `sync.log` — run log (appends each run).
 - `state/sn8_burns.json` — local burns cache (delete or use `--full` to rebuild).
 - `openapi.json`, `llms.txt` — Taostats API reference captured during development.
@@ -83,10 +83,37 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `CLAUDE.md` — Claude Code instructions (imports this file).
 - Related planning docs (validator REST API, broader Dune plan) live in `/Users/genkisudo/Documents/vanta/docs/`.
 
+## Next step: Validator data
+Add Vanta network metrics from the **Vanta validator REST API**, using the user's validator API key. These are the same kinds of figures Payout Junction shows next to payouts (payoutjunction.com/firms/vanta-trading). Not started yet.
+
+**Source.** `https://validator.mainnet.vantatrading.io`, header `Authorization: Bearer <key>`. Reference: `/Users/genkisudo/Documents/vanta/docs/learn_validator_api.md` (endpoints, auth, tiers) and `dune_plan.md` (table plan). The key is **tier 0**, so position data has a **24 h delay**. Aggregates are unaffected.
+
+| Endpoint | Auth | Use |
+|---|---|---|
+| `GET /statistics?checkpoints=false` | key | One row per miner/subaccount: scores, engagement, volume. Gzipped snapshot; `checkpoints=false` keeps it small |
+| `GET /eliminations` | key | Eliminated accounts + reason (drawdown / daily loss, inactive, deregistered…) |
+| `GET /hl-leaderboard` | none | `summary`: totalTraders, fundedTraders, inChallenge, eliminated, totalVolume |
+| `GET /challenge-period/<hotkey>`, `GET /miner-hotkeys` | key | Evaluation state per account; joins to statistics |
+
+**Metrics to add (Payout Junction parity).**
+- Pass rate = passed ÷ (passed + failed), all-time and for the last 7/30/90 days. Running evaluations don't count. On 2026-11-21 Payout Junction showed 14.4% (527 of 3,658).
+- Evaluations started / running / finished. Funded and still trading, and funded then eliminated (PJ: 74 and 453).
+- How evaluations end: passed, drawdown or daily loss limit, inactive, not recorded, deregistered.
+- Pass rate by account size ($5K, $10K, $25K, $50K, $100K).
+- Payout Junction counts an account promoted to Pro as a pass of the evaluation it came from, and leaves out direct-Pro and Instant Funded accounts. Match these rules or label the difference.
+
+**Plan (keep it simple, same pattern as the existing fetchers).**
+1. Add `VALIDATOR_API_KEY` to `.env` and as a GitHub Actions secret. Optional: `VALIDATOR_URL` (default above).
+2. Probe and save sample responses to `scratch/` first, then write the fetchers from the real fields (learn_validator_api.md has field notes, but code wins over docs).
+3. Write `fetch_validator_*()` → new tables, e.g. `vanta_validator_snapshot` (1 row of today's aggregates) and `vanta_evaluations` (1 row per account: size, status, start/end time, end reason). The per-account rows give 7/30/90-day windows without needing daily history.
+4. Write `dune/pass_rate.sql` etc., then `publish.py <key>` and `publish.py --dashboard none` (be gentle with Dune: about 10 calls a session).
+5. Cross-check against Payout Junction, as was done for payouts.
+
+**Rules.** Publish **aggregates only**: no per-trader positions or P&L, per Vanta's terms (`dune_plan.md`). Account-level status rows are okay only if they hold no positions. Keep the same safety check: abort before clearing Dune tables if a validator fetch comes back empty. If the validator API is down, the sync should still update payouts (decide whether to skip only the validator tables or fail the run).
+
 ## Ideas / not done
 - Scheduler: GitHub Actions `.github/workflows/sync.yml` runs daily at 06:00 UTC plus on manual dispatch (repo `genkisudo/vanta-network-dune-dashboard`, private; secrets `TAOSTATS_API_KEY`, `DUNE_API_KEY`). It runs the tests, restores `state/` (the burns cache) with `actions/cache` (a new key per run, restored by prefix), then runs `sync_dune.py` incrementally. If the cache is missing it backfills in full. The first run (`--full`, no cache, 2026-11-21) took 424 s with 33 Taostats calls and no 429s. It doesn't touch the Dune queries or dashboard.
 - Only SN8; generalise `NETUID` / table names to sync other subnets.
-- **Next: validator data.** The user has a Vanta validator API key (see `../vanta/docs/learn_validator_api.md`, `dune_plan.md`; tier 0 = 24 h delay). It would add pass rate, funded/eliminated traders and evaluation counts (Payout Junction shows these). Publish aggregates only.
 - Reserve history (only the current balance is tracked) and the buyback wallet / EVM collateral contract.
 
 ## Metrics for the final dashboard (MVP, all in `dune/kpis.sql`, `top_payouts.sql`, `last_payouts.sql`)

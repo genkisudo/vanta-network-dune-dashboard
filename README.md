@@ -35,7 +35,7 @@ Every run fully replaces each table, so a rerun never duplicates rows. The run s
 pip install requests
 printf 'TAOSTATS_API_KEY=...\nDUNE_API_KEY=...\n' > .env   # fill in your keys
 python3 -m unittest -v test_sync_dune test_publish   # offline tests
-python3 sync_dune.py            # sync (about 2.5 min; Taostats free tier allows ~5 calls/min)
+python3 sync_dune.py            # sync (about 3 min; Taostats free tier allows ~5 calls/min)
 python3 dune/publish.py --dry-run   # preview dashboard query updates (no API calls)
 ```
 
@@ -48,8 +48,18 @@ python3 dune/publish.py --dry-run   # preview dashboard query updates (no API ca
 | `sync_dune.py` | Sync script (fetch, transform, upload) |
 | `dune/` | Saved dashboard SQL, `publish.py`, and `ids.json` (Dune IDs; keep it, or reruns create duplicates) |
 | `test_*.py` | Offline unit tests |
-| `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`) |
+| `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`; add `VALIDATOR_API_KEY` for the next step) |
 | `AGENTS.md`, `CLAUDE.md`, `taostats.md` | Detailed context for contributors and AI agents |
+
+## Next step: Validator data
+
+Add Vanta network metrics from the **Vanta validator REST API** (`https://validator.mainnet.vantatrading.io`) using our validator API key. These are the same kinds of figures [Payout Junction](https://payoutjunction.com/firms/vanta-trading) shows next to payouts:
+
+- Pass rate: all-time and for the last 7/30/90 days, and by account size
+- Evaluations started, running and finished; funded traders still trading; funded traders eliminated
+- How evaluations end: passed, drawdown or daily loss limit, inactive, deregistered
+
+Sources: `/statistics`, `/eliminations`, `/hl-leaderboard` and `/challenge-period`. The key is tier 0, so positions have a 24 h delay (aggregates are unaffected). We'll publish **aggregates only** and cross-check them against Payout Junction, as we did for payouts. Details and plan: [AGENTS.md → Next step: Validator data](AGENTS.md#next-step-validator-data).
 
 ## Target architecture on GCP (proposal)
 
