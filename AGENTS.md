@@ -46,10 +46,13 @@ Public dashboard: https://dune.com/blockchain_explorators/vanta-trading-payouts-
 - `dune/publish.py` publishes them with the `dune` CLI: it creates each query, a table viz per query, and the dashboard only if they are missing. Otherwise it runs `dune query update` with the SQL. IDs are kept in `dune/ids.json` (query 9168090/9168092/9168094, viz 13221006/13221008/13221011). Don't delete it, or reruns create duplicates.
   - `python3 dune/publish.py --dry-run` prints the planned calls (0 API calls).
   - `python3 dune/publish.py kpis` updates one query (1 call). With no args it updates all 3 (3 calls). Creating from scratch is 7 calls.
+  - `--viz` also pushes each table's column options (+1 call per query). `--dashboard` re-sends the intro text and all widgets, because Dune replaces ALL widgets on update (+1 call). Example: `publish.py --dashboard none` makes only the dashboard call.
+  - Calls are spaced `GAP` = 10 s apart.
 - The median is exact (sorted array), not `approx_percentile`.
-- **Budget Dune calls.** The free plan returns 429 on API query execution (`dune query run-sql` / `run`) after a few runs. Keep each session to about 10 Dune CLI calls, and check results in the Dune UI. Queries re-execute when the dashboard is viewed or refreshed there.
-- Verified 2026-11-21 under the old alpha-outflow definition, before the switch to `verify.json` (`dune query run 9168090`): 381 payouts, 165 recipients, 115,127.45 α, reserve 29,706.86 α ≈ $204,032. This matches the local Taostats calculation.
-- To add a widget: add `dune/<key>.sql` and an entry in `QUERIES` in `publish.py`. Adding to the existing dashboard then needs `dune dashboard update` (not automated yet).
+- **Budget Dune calls, be gentle.** The free plan returns 429 on API query execution (`dune query run-sql` / `run`) after a few runs, and on bursts of upload calls. On 2026-11-21 an 18-call upload burst got a 429; `sync_dune.py` now waits `DUNE_GAP` = 2 s between upload calls and backs off 60 s on 429. Keep each session to about 10 Dune CLI calls, and check results in the Dune UI. Queries re-execute when the dashboard is viewed or refreshed there.
+- **Verified 2026-11-21** (`dune query run 9168090`, ledger definition): 325 payouts, $954,656 total, avg $2,937, median $624, largest $100,111, last 30 d $175,775, 157 subaccounts. Reserve $207,151 = SN8 28,999.5 α ($205,809) + $1,342.10 USDC. This matches `verify.json` exactly. Payout Junction (payoutjunction.com/firms/vanta-trading, same scope: on-chain only, no bank) showed 320 / $949,704 / median $604 / the same top 10, 30 d $175,288, reserve $204,654 incl. $1,342 USDC. The 5-payout / ~$5k gap is on their side, and their reserve was read about an hour earlier at a lower TAO price.
+- To add a widget: add `dune/<key>.sql` and an entry in `QUERIES` in `publish.py`, run `publish.py <key>` (creates the query and viz), then `publish.py --dashboard none` to place it.
+- The old Dune table `vanta_reserve_payouts` (alpha-outflow definition) is no longer written and is stale. Delete it with `DELETE /v1/uploads/blockchain_explorators/vanta_reserve_payouts` once nothing uses it.
 
 Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_history 625 rows (2025-02-14 → 2026-11-02), alpha_burns 3,556 rows (2026-01-31 → 2026-11-02), 7 Taostats calls, 89 s. 2026-11-21: first run with the payouts/reserve tables, OK in 150 s with 12 Taostats calls: payouts 381 rows, reserve 1 row. It found 381 payouts (2026-08-10 → 2026-11-21, 165 recipients) and a reserve of ~29.7k α (~$204k).
 
@@ -59,10 +62,10 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - Timestamps are normalised to `YYYY-MM-DDTHH:MM:SSZ` (UTC).
 
 ## Design details / gotchas
-- **Rate limit:** Taostats allows ~5 calls/min. The client keeps ≥13 s between calls, backs off 60 s on HTTP 429 (up to 4 retries) and retries 5xx twice after 30 s. A full run takes ~1.5 min; don't parallelise calls.
+- **Rate limit:** Taostats allows ~5 calls/min. The client keeps ≥13 s between calls, backs off 60 s on HTTP 429 (up to 4 retries) and retries 5xx twice after 30 s. A local incremental run takes ~3 min (12 Taostats calls); don't parallelise calls.
 - **Pagination:** `limit=200`, follows `pagination.next_page`, capped at 100 pages.
 - **Burns are incremental:** cached in `state/sn8_burns.json` keyed by `block|extrinsic_id|hotkey|coldkey|amount`. Each run re-fetches from (max cached block − 600 blocks, ~2 h) to catch late indexing; the cache is written atomically (`.tmp` + `os.replace`).
-- **Safety check:** if pool history, burns or payouts come back empty, or the reserve alpha balance is 0, the run aborts **before** clearing Dune tables.
+- **Safety check:** if pool history, burns, ledger payouts or reserve outflows come back empty, or the reserve alpha balance is 0, the run aborts **before** clearing Dune tables.
 - **Insert verification:** raises if Dune's `rows_written` differs from the rows sent.
 - **Dune plan:** private uploads return HTTP 402 ("Private data uploads are not enabled for this account"), so tables must stay public (`DUNE_PRIVATE=0`).
 - Pool history is de-duplicated by `block_number`.
@@ -83,8 +86,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 ## Ideas / not done
 - Scheduler: GitHub Actions `.github/workflows/sync.yml` runs daily at 06:00 UTC plus on manual dispatch (repo `genkisudo/vanta-network-dune-dashboard`, private; secrets `TAOSTATS_API_KEY`, `DUNE_API_KEY`). It runs the tests, restores `state/` (the burns cache) with `actions/cache` (a new key per run, restored by prefix), then runs `sync_dune.py` incrementally. If the cache is missing it backfills in full. The first run (`--full`, no cache, 2026-11-21) took 424 s with 33 Taostats calls and no 429s. It doesn't touch the Dune queries or dashboard.
 - Only SN8; generalise `NETUID` / table names to sync other subnets.
-- No Dune queries or dashboards are stored here; they live in the Dune account under the `blockchain_explorators` namespace.
-- Add another data source (vanta validator public data; see `../vanta/docs/dune_plan.md`)
+- **Next: validator data.** The user has a Vanta validator API key (see `../vanta/docs/learn_validator_api.md`, `dune_plan.md`; tier 0 = 24 h delay). It would add pass rate, funded/eliminated traders and evaluation counts (Payout Junction shows these). Publish aggregates only.
 - Reserve history (only the current balance is tracked) and the buyback wallet / EVM collateral contract.
 
 ## Metrics for the final dashboard (MVP, all in `dune/kpis.sql`, `top_payouts.sql`, `last_payouts.sql`)
@@ -92,7 +94,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - Last 10 payouts
 - Average payout
 - Median payout
-- On-chain reserve. Token value = tokens held × SN8's on-chain pool price (TAO/α) × current TAO/USD.
+- On-chain reserve = SN8 tokens held × SN8's on-chain pool price (TAO/α) × current TAO/USD, + USDC in the Base payout wallet.
 
 Track data since 1 June 2026 (`PAYOUTS_SINCE`).
 
@@ -103,6 +105,8 @@ Buyback wallet: 5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK
 https://taostats.io/account/5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK/transactions
 
 Vanta Trading reserve wallet (SN8 held to pay Vanta Trading traders): 5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn
+
+Base USDC payout wallet (pays traders): 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3
 
 Primary Vanta Trading alpha distribution wallet (label pending Vanta confirmation): 5FX6TJDEeJ2yYfC7uhaVDE6tBo6aAGNhfpHkeCJHFH5oEhk2
 
