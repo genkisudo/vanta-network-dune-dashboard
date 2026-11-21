@@ -35,7 +35,7 @@ Every run fully replaces each table, so a rerun never duplicates rows. The run s
 pip install requests
 printf 'TAOSTATS_API_KEY=...\nDUNE_API_KEY=...\n' > .env   # fill in your keys
 python3 -m unittest -v test_sync_dune test_publish   # offline tests
-python3 sync_dune.py            # sync (about 2.5 min; Taostats free tier allows ~5 calls/min)
+python3 sync_dune.py            # sync (about 3 min; Taostats free tier allows ~5 calls/min)
 python3 dune/publish.py --dry-run   # preview dashboard query updates (no API calls)
 ```
 
@@ -48,8 +48,18 @@ python3 dune/publish.py --dry-run   # preview dashboard query updates (no API ca
 | `sync_dune.py` | Sync script (fetch, transform, upload) |
 | `dune/` | Saved dashboard SQL, `publish.py`, and `ids.json` (Dune IDs; keep it, or reruns create duplicates) |
 | `test_*.py` | Offline unit tests |
-| `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`) |
+| `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`; add `VALIDATOR_API_KEY` for the next step) |
 | `AGENTS.md`, `CLAUDE.md`, `taostats.md` | Detailed context for contributors and AI agents |
+
+## Next step: Validator data
+
+Add Vanta network metrics from the **Vanta validator REST API** (`https://validator.mainnet.vantatrading.io`) using our validator API key. These are the same kinds of figures [Payout Junction](https://payoutjunction.com/firms/vanta-trading) shows next to payouts:
+
+- Pass rate: all-time and for the last 7/30/90 days, and by account size
+- Evaluations started, running and finished; funded traders still trading; funded traders eliminated
+- How evaluations end: passed, drawdown or daily loss limit, inactive, deregistered
+
+Sources: `/statistics`, `/eliminations`, `/hl-leaderboard` and `/challenge-period`. The key is tier 0, so positions have a 24 h delay (aggregates are unaffected). We'll publish **aggregates only** and cross-check them against Payout Junction, as we did for payouts. If the validator API fails, the sync skips only the validator tables, keeping their last good data, and still updates payouts and the reserve. Details and plan: [AGENTS.md → Next step: Validator data](AGENTS.md#next-step-validator-data).
 
 ## Target architecture on GCP (proposal)
 
@@ -59,10 +69,12 @@ As we add more sources and consumers (the website, other BI tools), we plan to m
 flowchart LR
   subgraph Extract
     API[Taostats / verify.json / other APIs]
+    VAL[Vanta validator API<br/>statistics, eliminations,<br/>hl-leaderboard]
     SCH[Cloud Scheduler] --> RUN[Cloud Run Job<br/>extract + dbt build]
-    SM[Secret Manager] -.keys.-> RUN
+    SM[Secret Manager] -.keys: Taostats, Dune, validator.-> RUN
   end
   API --> RUN
+  VAL --> RUN
   RUN -->|raw JSON/Parquet<br/>dt=YYYY-MM-DD| GCS[(Cloud Storage<br/>raw zone)]
   GCS -->|load / external tables| BQR[(BigQuery raw)]
   BQR --> DBT[dbt<br/>staging → intermediate → marts]
@@ -72,9 +84,10 @@ flowchart LR
   BQM --> BI[Looker Studio / Metabase / Hex]
 ```
 
-1. **Extract.** Move the fetchers in `sync_dune.py` into a Cloud Run Job triggered by Cloud Scheduler. Keys live in Secret Manager. Raw responses land unchanged in GCS, partitioned by date, so you can replay them.
+1. **Extract.** Move the fetchers in `sync_dune.py` into a Cloud Run Job triggered by Cloud Scheduler. Keys (Taostats, Dune, validator) live in Secret Manager. Raw responses land unchanged in GCS, partitioned by date, so you can replay them. Validator data is extracted as its own step. A failure there skips only the validator data, as in the current sync, so payouts still land.
+   - **Validator snapshots.** `/statistics` and `/eliminations` are point-in-time snapshots, so save one per day to GCS (`raw/validator/dt=YYYY-MM-DD/`). The stored history then gives pass rate over time and evaluation trends, which the API can't return later. This is the main reason validator data benefits from the GCS raw zone.
 2. **Load.** Use BigQuery external tables over GCS (no copying, slower queries), or scheduled load jobs into a `raw` dataset (fast, partitioned, small storage cost).
-3. **Transform.** dbt on BigQuery: `staging` (typed, deduplicated), `intermediate` (joins), `marts` (KPIs, top and latest payouts). Use incremental, date-partitioned models with uniqueness and freshness tests.
+3. **Transform.** dbt on BigQuery: `staging` (typed, deduplicated), `intermediate` (joins), `marts` (payout KPIs, top and latest payouts, and validator marts such as daily pass rate, pass rate by account size, evaluations and funded traders). Validator marts are aggregates only, with no per-trader positions. Use incremental, date-partitioned models with uniqueness and freshness tests.
 4. **Serve.** Dune can't read BigQuery, so push the marts with Dune's upload API (a second copy that lags by one sync). The website reads small JSON exports from a public bucket behind a CDN, or a thin cached API if it needs filters. BI tools connect to the marts directly.
 
 ### Trade-offs
