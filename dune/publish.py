@@ -8,8 +8,8 @@ Usage: python3 dune/publish.py [--dry-run] [--viz] [query_key ...]   (--viz also
 - Saved query per dune/<key>.sql. First run creates it; later runs `dune query update` the SQL.
 - One table visualization per query and one dashboard, created only if missing.
 - Dune IDs are stored in dune/ids.json, so reruns never duplicate. Commit/keep that file.
-- Every CLI call is an API call against the free plan's rate limit: create-all = 7 calls,
-  later SQL-only updates = 3 calls. Stops at the first error and saves IDs so far.
+- Every CLI call is an API call against the free plan's rate limit: create-all = 9 calls,
+  later SQL-only updates = 4 calls. Stops at the first error and saves IDs so far.
 Needs DUNE_API_KEY (read from ../.env, which overrides the shell env, like sync_dune.py).
 """
 import json, os, re, subprocess, sys, time
@@ -22,7 +22,8 @@ INTRO = ("# Vanta Trading payouts & on-chain reserve\n"
          "On-chain trader payouts since 2026-06-01 from Vanta's public ledger (vantatrading.io/verify.json): USDC on Base "
          "and SN8 on Bittensor. Bank payouts are not included. Reserve = SN8 alpha in the reserve wallet "
          "`5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha x pool price x TAO/USD, Taostats) + USDC in the Base "
-         "payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`. Synced daily by sync_dune.py.")
+         "payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`. Network totals (traders incl. eliminated, 30-day "
+         "trading volume) come from the Vanta validator API, with a ~24 h data delay on volume. Synced daily by sync_dune.py.")
 
 
 def cols(*names):
@@ -38,6 +39,10 @@ QUERIES = [  # (key, query name, viz name, viz options)
         ("avg_usd", "Average (USD)"), ("median_usd", "Median (USD)"), ("largest_usd", "Largest (USD)"),
         ("last_30d_usd", "Last 30 days (USD)"), ("reserve_usd", "Reserve (USD)"), ("reserve_sn8_alpha", "Reserve SN8 α"),
         ("reserve_usdc", "Reserve USDC"), ("reserve_as_of", "Reserve as of"))),
+    ("network", "Vanta network: traders + 30-day volume", "Network: traders & 30-day volume", cols(
+        ("total_traders", "Total traders (incl. eliminated)"), ("volume_30d_usd", "30-day volume (USD)"),
+        ("volume_window_start", "Volume from (UTC)"), ("volume_window_end", "Volume to (UTC)"),
+        ("synced_at", "Synced (UTC)"))),
     ("top_payouts", "Vanta top 10 payouts", "Top 10 largest payouts", PAYOUT_COLS),
     ("last_payouts", "Vanta last 10 payouts", "Last 10 payouts", PAYOUT_COLS),
 ]
