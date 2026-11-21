@@ -1,0 +1,38 @@
+name: Daily SN8 → Dune sync
+
+on:
+  schedule:
+    - cron: "0 6 * * *"   # 06:00 UTC daily
+  workflow_dispatch: {}
+
+concurrency:
+  group: dune-sync
+  cancel-in-progress: false   # never run two syncs at once (each one clears and refills the Dune tables)
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Tests (offline)
+        run: python -m unittest -v test_sync_dune test_publish
+      - name: Sync (full; no state cache on the runner)
+        env:
+          TAOSTATS_API_KEY: ${{ secrets.TAOSTATS_API_KEY }}
+          DUNE_API_KEY: ${{ secrets.DUNE_API_KEY }}
+        run: python sync_dune.py --full
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sync-log
+          path: sync.log
+          if-no-files-found: ignore

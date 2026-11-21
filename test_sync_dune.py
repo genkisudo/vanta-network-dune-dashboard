@@ -1,0 +1,158 @@
+"""Offline tests for sync_dune.py (no network, no real sleeps). Run: python3 -m unittest -v test_sync_dune"""
+import unittest
+from unittest import mock
+
+import sync_dune as s
+
+R = s.RESERVE
+TRADER = "5TraderTraderTraderTraderTraderTraderTraderTrad"
+
+
+def ev(action, to, alpha_rao, ext, hotkey="5Hot", usd="1.0"):
+    return {"timestamp": "2026-11-20T10:00:00.000Z", "block_number": int(ext.split("-")[0]), "extrinsic_id": ext,
+            "action": action, "is_transfer": True, "transfer_address": to, "hotkey": hotkey, "coldkey": R,
+            "alpha": str(alpha_rao), "amount": str(alpha_rao // 25), "usd": usd, "alpha_price_in_tao": "0.04"}
+
+
+class Resp:
+    def __init__(self, code, body=None):
+        self.status_code, self._b, self.text = code, body or {}, "x"
+
+    def json(self):
+        return self._b
+
+
+class Units(unittest.TestCase):
+    def test_rao(self):
+        self.assertEqual(s.rao("1000000000"), 1.0)
+        self.assertEqual(s.rao("37151728220"), 37.15172822)
+        self.assertIsNone(s.rao(None))
+        self.assertIsNone(s.rao(""))
+
+    def test_ts(self):
+        self.assertEqual(s.ts("2026-11-02T16:04:00.000Z"), "2026-11-02T16:04:00Z")
+        self.assertEqual(s.ts("2026-11-02T16:04:00Z"), "2026-11-02T16:04:00Z")
+        self.assertIsNone(s.ts(None))
+
+
+class Payouts(unittest.TestCase):
+    def run_fetch(self, events):
+        with mock.patch.object(s, "paged", return_value=events) as p:
+            out = s.fetch_payouts()
+        return out, p
+
+    def test_filters_internal_and_incoming(self):
+        events = [
+            ev("unstake", TRADER, 5_000_000_000_000, "100-0001"),                                   # payout 5000 α
+            ev("unstake", "5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK", 9_000_000_000, "101-0001"),  # buyback
+            ev("unstake", "5EjfvkK5NzwDegKAub73rXDrgwUxnEuo26Dsi4mGJ6FV7jc5", 9_000_000_000, "102-0001"),  # burn wallet
+            ev("unstake", "5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y", 9_000_000_000, "103-0001"),
+            ev("stake", TRADER, 9_000_000_000, "104-0001"),                                         # incoming
+            ev("unstake", None, 9_000_000_000, "105-0001"),                                         # no recipient
+        ]
+        out, _ = self.run_fetch(events)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["recipient"], TRADER)
+        self.assertEqual(out[0]["alpha"], 5000.0)
+        self.assertEqual(out[0]["ts"], "2026-11-20T10:00:00Z")
+
+    def test_query_params(self):
+        _, p = self.run_fetch([])
+        path, params = p.call_args.args
+        self.assertEqual(path, "/v1/subnets/stake-events")
+        self.assertEqual(params["coldkey"], R)
+        self.assertEqual(params["netuid"], 8)
+        self.assertEqual(params["is_transfer"], "true")
+        self.assertEqual(params["timestamp_start"], 1780272000)  # 2026-06-01T00:00:00Z
+
+    def test_dedupe_and_sort(self):
+        a, b = ev("unstake", TRADER, 1_000_000_000, "200-0002"), ev("unstake", TRADER, 2_000_000_000, "199-0001")
+        out, _ = self.run_fetch([a, b, dict(a)])
+        self.assertEqual([r["extrinsic_id"] for r in out], ["199-0001", "200-0002"])
+
+    def test_same_extrinsic_two_hotkeys_kept(self):
+        out, _ = self.run_fetch([ev("unstake", TRADER, 10**9, "300-0001", "5H1"), ev("unstake", TRADER, 10**9, "300-0001", "5H2")])
+        self.assertEqual(len(out), 2)
+
+
+class Reserve(unittest.TestCase):
+    def test_sums_sn8_only(self):
+        acct = {"data": [{"timestamp": "2026-11-21T12:00:00.000Z", "block_number": 1, "balance_free": "3000000000",
+                          "alpha_balances": [
+                              {"netuid": 8, "balance": "1000000000000", "balance_as_tao": "40000000000"},
+                              {"netuid": 8, "balance": "500000000000", "balance_as_tao": "20000000000"},
+                              {"netuid": 3, "balance": "999000000000", "balance_as_tao": "999000000000"}]}]}
+        price = {"data": [{"price": "200"}]}
+        with mock.patch.object(s, "taostats", side_effect=[acct, price]):
+            r = s.fetch_reserve()[0]
+        self.assertEqual(r["alpha_balance"], 1500.0)
+        self.assertEqual(r["alpha_value_tao"], 60.0)
+        self.assertAlmostEqual(r["alpha_price_tao"], 0.04)
+        self.assertEqual(r["free_tao"], 3.0)
+        self.assertEqual(r["total_tao"], 63.0)
+        self.assertEqual(r["total_usd"], 12600.0)
+
+
+class RateLimit(unittest.TestCase):
+    def setUp(self):
+        self.clock = [1000.0]
+        self.sleeps = []
+        s._last_call[0] = 0.0
+
+        def sleep(x):
+            self.sleeps.append(x)
+            self.clock[0] += x
+        self.p = [mock.patch.object(s.time, "time", lambda: self.clock[0]), mock.patch.object(s.time, "sleep", sleep),
+                  mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k"})]
+        for x in self.p:
+            x.start()
+
+    def tearDown(self):
+        for x in self.p:
+            x.stop()
+
+    def test_min_gap_between_calls(self):
+        with mock.patch.object(s.requests, "get", return_value=Resp(200, {"data": []})):
+            s.taostats("/a", {})
+            s.taostats("/b", {})
+        self.assertEqual(self.sleeps, [s.MIN_GAP])
+
+    def test_429_backoff_then_ok(self):
+        with mock.patch.object(s.requests, "get", side_effect=[Resp(429), Resp(200, {"data": [1]})]):
+            self.assertEqual(s.taostats("/a", {}), {"data": [1]})
+        self.assertIn(60, self.sleeps)
+
+    def test_429_gives_up(self):
+        with mock.patch.object(s.requests, "get", return_value=Resp(429)):
+            with self.assertRaises(RuntimeError):
+                s.taostats("/a", {})
+
+    def test_4xx_raises(self):
+        with mock.patch.object(s.requests, "get", return_value=Resp(403)):
+            with self.assertRaises(RuntimeError):
+                s.taostats("/a", {})
+
+    def test_paged_follows_next_page(self):
+        pages = [{"data": [1, 2], "pagination": {"next_page": 2}}, {"data": [3], "pagination": {"next_page": None}}]
+        with mock.patch.object(s, "taostats", side_effect=pages) as t:
+            self.assertEqual(s.paged("/x", {"a": 1}), [1, 2, 3])
+        self.assertEqual(t.call_args_list[1].args[1], {"a": 1, "page": 2, "limit": 200})
+
+
+class SafetyCheck(unittest.TestCase):
+    def test_empty_payouts_never_touch_dune(self):
+        rows = [{"ts": "t", "block_number": 1}]
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "fetch_snapshot", return_value=rows), \
+                mock.patch.object(s, "fetch_pool_history", return_value=rows), \
+                mock.patch.object(s, "fetch_burns", return_value=rows), \
+                mock.patch.object(s, "fetch_payouts", return_value=[]), \
+                mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "dune") as d:
+            self.assertEqual(s.main(), 1)
+        d.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,16 @@
+{
+  "kpis": {
+    "query_id": 9168090,
+    "viz_id": 13221006
+  },
+  "top_payouts": {
+    "query_id": 9168092,
+    "viz_id": 13221008
+  },
+  "last_payouts": {
+    "query_id": 9168094,
+    "viz_id": 13221011
+  },
+  "dashboard_id": 223302,
+  "dashboard_url": "https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve"
+}

@@ -1,0 +1,18 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+@AGENTS.md
+
+`AGENTS.md` above is the main project context: what the sync does, how to run it, the output tables, units, rate limits, and the dashboard metrics still to build. Keep it updated when behavior changes, and don't copy its content into this file.
+
+## Notes beyond AGENTS.md
+
+- **Code:** `sync_dune.py` is a single script, with no package, linter or build step. `dune/publish.py` publishes the dashboard. Tests are in `test_sync_dune.py` and `test_publish.py`. Run them all with `python3 -m unittest -v test_sync_dune test_publish`, or one with `python3 -m unittest test_sync_dune.Payouts.test_filters_internal_and_incoming`. They are offline: mock `paged`/`taostats`/`dune`, never the network. After the tests, do a real run (it needs both API keys and takes about 2.5 minutes because of the Taostats rate limit). To test fetchers without touching Dune: `python3 -c "import sync_dune as s; s.load_dotenv(); print(len(s.fetch_payouts()))"`.
+- Old `sync.log` tracebacks mention `/workspace/tao/`, an earlier location. Paths are now resolved relative to the script (`HERE`).
+- **A run changes live public data.** Each run clears and re-inserts every Dune table under `blockchain_explorators`. Confirm with the user before running it, and never set `DUNE_PRIVATE=1` (it returns HTTP 402 on this plan).
+- **Adding a table:** write a `fetch_*` function that returns flat dicts, define a schema with `col(...)` using the type aliases `T/D/V/I/B`, and add a `replace_table(...)` call in `main()`. Put any new emptiness check *before* the first `replace_table` call, so a bad fetch can't wipe existing tables.
+- **Looking up Taostats endpoints:** search `openapi.json` and `llms.txt` locally first. For more, append `.md` to any `https://taostats.io/docs/...` URL to get plain markdown (index: `https://taostats.io/llms.txt`; glossary: `https://taostats.io/docs/start-here/glossary.md`). Don't scrape the HTML, and never take a number from the docs as a live value. `taostats.md` is the Taostats guide for agents. The other JSON/HTML files are scratch API responses you can use as sample payloads.
+- The `dune` skill/CLI can query the uploaded tables (`dune.blockchain_explorators.taostats_sn8_*` and `vanta_reserve_*`) when building the dashboard metrics listed in AGENTS.md.
+- Keys are read from `TAOSTATS_API_KEY` and `DUNE_API_KEY` (`.env` overrides the shell env). VS Code's shell does not inherit variables exported in a separate terminal, so use `.env`. Never print, log or commit either key. The free Taostats tier allows about 5 calls a minute, which is why `MIN_GAP` is 13 s.
+- **Dune budget:** every `dune` CLI call and `publish.py` step is a Dune API call, and the free plan rate-limits query execution. Use `publish.py --dry-run` first, update single queries (`publish.py kpis`), and keep to about 10 Dune calls per session.

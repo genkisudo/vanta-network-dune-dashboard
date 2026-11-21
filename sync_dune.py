@@ -1,0 +1,287 @@
+#!/usr/bin/env python3
+"""Sync Bittensor SN8 (Vanta) data from Taostats (new /v1 API) into Dune uploaded tables.
+
+Usage: python3 sync_dune.py [--full]
+Env:   TAOSTATS_API_KEY, DUNE_API_KEY (required)
+       DUNE_NAMESPACE (default blockchain_explorators), DUNE_PRIVATE (default 0; private uploads return 402 on this Dune plan)
+Tables (full-replace each run, so reruns never duplicate):
+  <ns>.taostats_sn8_pool_history  daily pool snapshots
+  <ns>.taostats_sn8_snapshot      1 row: latest pool + 24h market aggregates
+  <ns>.taostats_sn8_alpha_burns   every SN8 burn_alpha call (cached locally, fetched incrementally)
+  <ns>.vanta_reserve_payouts      SN8 alpha transfers out of the Vanta Trading reserve wallet since PAYOUTS_SINCE,
+                                  excluding internal wallets
+  <ns>.vanta_reserve_snapshot     1 row: current reserve balance (alpha, TAO, USD)
+Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env).
+"""
+import calendar, json, logging, os, sys, time
+from decimal import Decimal
+import requests
+
+BASE = "https://api.taostats.io"
+DUNE = "https://api.dune.com/api/v1"
+NETUID = 8
+HERE = os.path.dirname(os.path.abspath(__file__))
+STATE = os.path.join(HERE, "state", "sn8_burns.json")
+LOG = os.path.join(HERE, "sync.log")
+MIN_GAP = 13.0          # seconds between Taostats calls (~4.6/min, under the ~5/min limit)
+MAX_429_RETRIES = 4
+OVERLAP_BLOCKS = 600    # re-fetch the last ~2h of burns each run to catch late indexing
+
+RESERVE = "5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn"   # Vanta Trading reserve (pays traders)
+INTERNAL = {                                                    # transfers to these are not payouts
+    RESERVE,
+    "5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK",  # buyback wallet
+    "5EjfvkK5NzwDegKAub73rXDrgwUxnEuo26Dsi4mGJ6FV7jc5",  # coldkey that does the SN8 alpha burns
+    "5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y",  # Vanta wallet (large round transfers both ways)
+}
+# Labelled, still counted as payouts (pending confirmation from the Vanta team, 2026-11-21):
+DISTRIBUTION = "5FX6TJDEeJ2yYfC7uhaVDE6tBo6aAGNhfpHkeCJHFH5oEhk2"  # primary Vanta Trading alpha distribution wallet
+PAYOUTS_SINCE = "2026-06-01"
+
+
+def load_dotenv():
+    f = os.path.join(HERE, ".env")
+    if os.path.exists(f):
+        for line in open(f):
+            line = line.strip()
+            if line and not line.startswith("#") and "=" in line:
+                k, v = line.split("=", 1)
+                os.environ[k.strip()] = v.strip().strip('"').strip("'")  # .env wins over stale shell vars
+
+NS = os.environ.get("DUNE_NAMESPACE", "blockchain_explorators")
+PRIVATE = os.environ.get("DUNE_PRIVATE", "0") == "1"  # private uploads need a paid Dune plan (402 on this account)
+
+log = logging.getLogger("sn8sync")
+_last_call = [0.0]
+stats = {"taostats_calls": 0}
+
+
+def rao(x):
+    return None if x in (None, "") else float(Decimal(str(x)) / Decimal(10**9))
+
+
+def num(x):
+    return None if x in (None, "") else float(x)
+
+
+def ts(x):  # '2026-11-02T16:04:00.000Z' -> '2026-11-02T16:04:00Z'
+    if not x:
+        return None
+    return x.split(".")[0].rstrip("Z") + "Z"
+
+
+def taostats(path, params):
+    key = os.environ["TAOSTATS_API_KEY"]
+    for attempt in range(MAX_429_RETRIES + 1):
+        wait = MIN_GAP - (time.time() - _last_call[0])
+        if wait > 0:
+            time.sleep(wait)
+        _last_call[0] = time.time()
+        stats["taostats_calls"] += 1
+        t = time.time()
+        r = requests.get(BASE + path, params=params, headers={"Authorization": key, "accept": "application/json"}, timeout=60)
+        if time.time() - t > 20:
+            log.warning("slow Taostats call %s: %.0fs", path, time.time() - t)
+        if r.status_code == 429:
+            log.warning("429 from Taostats on %s, backing off 60s (attempt %d)", path, attempt + 1)
+            time.sleep(60)
+            continue
+        if r.status_code >= 500 and attempt < 2:
+            log.warning("%s from Taostats on %s, retrying in 30s", r.status_code, path)
+            time.sleep(30)
+            continue
+        if r.status_code != 200:
+            raise RuntimeError(f"Taostats {path} -> HTTP {r.status_code}: {r.text[:300]}")
+        return r.json()
+    raise RuntimeError(f"Taostats {path}: still rate limited after {MAX_429_RETRIES} retries")
+
+
+def paged(path, params, max_pages=100):
+    rows, page = [], 1
+    while True:
+        j = taostats(path, dict(params, page=page, limit=200))
+        rows += j.get("data", [])
+        nxt = (j.get("pagination") or {}).get("next_page")
+        if not nxt or page >= max_pages:
+            return rows
+        page = nxt
+
+
+# ---------------- Dune ----------------
+def dune(method, path, **kw):
+    h = kw.pop("headers", {})
+    h["X-DUNE-API-KEY"] = os.environ["DUNE_API_KEY"]
+    r = requests.request(method, DUNE + path, headers=h, timeout=120, **kw)
+    if r.status_code >= 300:
+        raise RuntimeError(f"Dune {method} {path} -> HTTP {r.status_code}: {r.text[:400]}")
+    return r.json() if r.text else {}
+
+
+def replace_table(name, description, schema, rows):
+    res = dune("POST", "/uploads", json={"namespace": NS, "table_name": name, "description": description,
+                                         "is_private": PRIVATE, "schema": schema})
+    log.info("dune table %s: %s", res.get("full_name"), "exists" if res.get("already_existed") else "created")
+    dune("POST", f"/uploads/{NS}/{name}/clear")
+    body = "\n".join(json.dumps(r) for r in rows).encode()
+    ins = dune("POST", f"/uploads/{NS}/{name}/insert", data=body, headers={"Content-Type": "application/x-ndjson"})
+    if ins.get("rows_written") is not None and int(ins["rows_written"]) != len(rows):
+        raise RuntimeError(f"{name}: wrote {ins.get('rows_written')} rows, expected {len(rows)}")
+    log.info("dune insert %s: %s", name, ins)
+    return res.get("full_name") or f"dune.{NS}.{name}"
+
+
+# ---------------- fetchers ----------------
+def fetch_pool_history():
+    rows = paged("/v1/subnets/pools/history", {"netuid": NETUID, "frequency": "by_day", "order_dir": "asc"})
+    out = [{
+        "ts": ts(d["timestamp"]), "block_number": d["block_number"],
+        "alpha_price_tao": num(d.get("price")), "market_cap_tao": rao(d.get("market_cap")),
+        "liquidity_tao": rao(d.get("liquidity")), "tao_in_pool": rao(d.get("tao_in_pool")),
+        "alpha_in_pool": rao(d.get("alpha_in_pool")), "alpha_staked": rao(d.get("alpha_staked")),
+        "total_alpha": rao(d.get("total_alpha")), "root_prop": num(d.get("root_prop")),
+    } for d in rows]
+    return sorted({r["block_number"]: r for r in out}.values(), key=lambda r: r["block_number"])
+
+
+def fetch_snapshot():
+    p = taostats("/v1/subnets/pools", {"netuid": NETUID})["data"][0]
+    a = (taostats("/v1/subnets/pools/aggregate", {"netuid": NETUID}).get("data") or [{}])[0]
+    return [{
+        "ts": ts(p["timestamp"]), "block_number": p["block_number"], "netuid": NETUID, "name": "Vanta",
+        "alpha_price_tao": num(p.get("price")), "market_cap_tao": rao(p.get("market_cap")),
+        "liquidity_tao": rao(p.get("liquidity")), "tao_in_pool": rao(p.get("tao_in_pool")),
+        "alpha_in_pool": rao(p.get("alpha_in_pool")), "alpha_staked": rao(p.get("alpha_staked")),
+        "total_alpha": rao(p.get("total_alpha")), "root_prop": num(p.get("root_prop")),
+        "tao_volume_24h": rao(a.get("tao_volume_24_hr")), "tao_buy_volume_24h": rao(a.get("tao_buy_volume_24_hr")),
+        "tao_sell_volume_24h": rao(a.get("tao_sell_volume_24_hr")), "alpha_volume_24h": rao(a.get("alpha_volume_24_hr")),
+        "buys_24h": a.get("buys_24_hr"), "sells_24h": a.get("sells_24_hr"),
+        "buyers_24h": a.get("buyers_24_hr"), "sellers_24h": a.get("sellers_24_hr"),
+        "high_24h_tao": num(a.get("highest_price_24_hr")), "low_24h_tao": num(a.get("lowest_price_24_hr")),
+        "price_chg_1h_pct": num(a.get("price_change_1_hour")), "price_chg_1d_pct": num(a.get("price_change_1_day")),
+        "price_chg_1w_pct": num(a.get("price_change_1_week")), "price_chg_1m_pct": num(a.get("price_change_1_month")),
+        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }]
+
+
+def fetch_payouts():
+    since = calendar.timegm(time.strptime(PAYOUTS_SINCE, "%Y-%m-%d"))
+    rows = paged("/v1/subnets/stake-events", {"coldkey": RESERVE, "netuid": NETUID, "is_transfer": "true",
+                                              "timestamp_start": since, "order_dir": "asc"})
+    # action=unstake + is_transfer = alpha moved from the reserve to transfer_address
+    out = [{
+        "ts": ts(d["timestamp"]), "block_number": d["block_number"], "extrinsic_id": d.get("extrinsic_id"),
+        "recipient": d["transfer_address"], "hotkey": d["hotkey"], "alpha": rao(d["alpha"]),
+        "tao_value": rao(d.get("amount")), "usd_value": num(d.get("usd")), "alpha_price_tao": num(d.get("alpha_price_in_tao")),
+    } for d in rows if d["action"] == "unstake" and d.get("transfer_address") and d["transfer_address"] not in INTERNAL]
+    return sorted({r["extrinsic_id"] + r["hotkey"]: r for r in out}.values(), key=lambda r: (r["block_number"], r["extrinsic_id"]))
+
+
+def fetch_reserve():
+    a = taostats(f"/v1/accounts/{RESERVE}", {})["data"][0]
+    tao_usd = num(taostats("/v1/price", {"asset": "tao"})["data"][0]["price"])
+    sn8 = [b for b in a.get("alpha_balances") or [] if b["netuid"] == NETUID]
+    alpha = sum(rao(b["balance"]) for b in sn8)
+    alpha_tao = sum(rao(b["balance_as_tao"]) for b in sn8)
+    free = rao(a.get("balance_free")) or 0.0
+    return [{
+        "ts": ts(a["timestamp"]), "block_number": a["block_number"], "wallet": RESERVE,
+        "alpha_balance": alpha, "alpha_value_tao": alpha_tao, "alpha_price_tao": alpha_tao / alpha if alpha else None,
+        "free_tao": free, "total_tao": alpha_tao + free, "tao_usd": tao_usd, "total_usd": (alpha_tao + free) * tao_usd,
+        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }]
+
+
+def burn_key(d):
+    return f'{d["block_number"]}|{d.get("extrinsic_id")}|{d["hotkey"]}|{d["coldkey"]}|{d["amount"]}'
+
+
+def fetch_burns(full):
+    cache = {}
+    if os.path.exists(STATE) and not full:
+        cache = json.load(open(STATE))
+    params = {"netuid": NETUID, "order_dir": "desc"}
+    if cache:
+        params["block_start"] = max(v["block_number"] for v in cache.values()) - OVERLAP_BLOCKS
+        log.info("burns: incremental from block %s (%d cached)", params["block_start"], len(cache))
+    else:
+        log.info("burns: full backfill")
+    new = paged("/v1/subnets/burns", params)
+    for d in new:
+        cache[burn_key(d)] = d
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tmp = STATE + ".tmp"
+    json.dump(cache, open(tmp, "w"))
+    os.replace(tmp, STATE)
+    rows = [{
+        "ts": ts(d["timestamp"]), "block_number": d["block_number"], "extrinsic_id": d.get("extrinsic_id"),
+        "hotkey": d["hotkey"], "coldkey": d["coldkey"], "alpha_burned": rao(d["amount"]),
+        "tao_value": rao(d.get("tao_value")),
+    } for d in cache.values()]
+    return sorted(rows, key=lambda r: (r["block_number"], r["extrinsic_id"] or ""))
+
+
+T, D, V, I, B = "timestamp", "double", "varchar", "bigint", "integer"
+
+
+def col(n, t, nullable=True):
+    return {"name": n, "type": t, "nullable": nullable}
+
+
+POOL_SCHEMA = [col("ts", T, False), col("block_number", I, False)] + [col(c, D) for c in (
+    "alpha_price_tao", "market_cap_tao", "liquidity_tao", "tao_in_pool", "alpha_in_pool", "alpha_staked",
+    "total_alpha", "root_prop")]
+SNAP_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("netuid", B), col("name", V)] + [col(c, D) for c in (
+    "alpha_price_tao", "market_cap_tao", "liquidity_tao", "tao_in_pool", "alpha_in_pool", "alpha_staked", "total_alpha",
+    "root_prop", "tao_volume_24h", "tao_buy_volume_24h", "tao_sell_volume_24h", "alpha_volume_24h")] + [
+    col(c, I) for c in ("buys_24h", "sells_24h", "buyers_24h", "sellers_24h")] + [col(c, D) for c in (
+    "high_24h_tao", "low_24h_tao", "price_chg_1h_pct", "price_chg_1d_pct", "price_chg_1w_pct", "price_chg_1m_pct")] + [
+    col("synced_at", T)]
+BURN_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("hotkey", V, False),
+               col("coldkey", V, False), col("alpha_burned", D, False), col("tao_value", D)]
+PAYOUT_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("recipient", V, False),
+                 col("hotkey", V), col("alpha", D, False), col("tao_value", D), col("usd_value", D), col("alpha_price_tao", D)]
+RESERVE_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("wallet", V)] + [col(c, D) for c in (
+    "alpha_balance", "alpha_value_tao", "alpha_price_tao", "free_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
+
+
+def main():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
+                        handlers=[logging.FileHandler(LOG), logging.StreamHandler(sys.stdout)])
+    load_dotenv()
+    for k in ("TAOSTATS_API_KEY", "DUNE_API_KEY"):
+        if not os.environ.get(k):
+            log.error("missing env var %s", k)
+            return 2
+    t0 = time.time()
+    full = "--full" in sys.argv
+    log.info("=== SN8 sync start (namespace=%s private=%s full=%s)", NS, PRIVATE, full)
+    try:
+        snap = fetch_snapshot()
+        hist = fetch_pool_history()
+        burns = fetch_burns(full)
+        payouts = fetch_payouts()
+        reserve = fetch_reserve()
+        log.info("fetched: payouts=%d (%s..%s) reserve alpha=%.1f usd=%.0f", len(payouts),
+                 payouts[0]["ts"] if payouts else None, payouts[-1]["ts"] if payouts else None,
+                 reserve[0]["alpha_balance"], reserve[0]["total_usd"])
+        log.info("fetched: snapshot=%d pool_history=%d (%s..%s) burns=%d (%s..%s)", len(snap), len(hist),
+                 hist[0]["ts"] if hist else None, hist[-1]["ts"] if hist else None, len(burns),
+                 burns[0]["ts"] if burns else None, burns[-1]["ts"] if burns else None)
+        if not hist or not burns or not payouts or not reserve[0]["alpha_balance"]:
+            raise RuntimeError("empty dataset from Taostats; refusing to clear Dune tables")
+        names = [
+            replace_table("taostats_sn8_snapshot", "SN8 Vanta latest pool + 24h market (Taostats). TAO units.", SNAP_SCHEMA, snap),
+            replace_table("taostats_sn8_pool_history", "SN8 Vanta daily alpha pool snapshots (Taostats). TAO/alpha units.", POOL_SCHEMA, hist),
+            replace_table("taostats_sn8_alpha_burns", "SN8 Vanta burn_alpha calls (Taostats /v1/subnets/burns). alpha units.", BURN_SCHEMA, burns),
+            replace_table("vanta_reserve_payouts", f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events).", PAYOUT_SCHEMA, payouts),
+            replace_table("vanta_reserve_snapshot", "Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA, reserve),
+        ]
+    except Exception as e:
+        log.exception("sync FAILED: %s", e)
+        return 1
+    log.info("=== SN8 sync OK in %.0fs, %d Taostats calls, tables: %s", time.time() - t0, stats["taostats_calls"], ", ".join(names))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
