@@ -82,7 +82,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - Related planning docs (validator REST API, broader Dune plan) live in `/Users/genkisudo/Documents/vanta/docs/`.
 
 ## Ideas / not done
-- Scheduler: GitHub Actions `.github/workflows/sync.yml` runs daily at 06:00 UTC plus on manual dispatch (repo `genkisudo/vanta-network-dune-dashboard`, private; secrets `TAOSTATS_API_KEY`, `DUNE_API_KEY`). It runs the tests, then `sync_dune.py --full`, because there's no `state/` cache on the runner (~5 min). It doesn't touch the Dune queries or dashboard.
+- Scheduler: GitHub Actions `.github/workflows/sync.yml` runs daily at 06:00 UTC plus on manual dispatch (repo `genkisudo/vanta-network-dune-dashboard`, private; secrets `TAOSTATS_API_KEY`, `DUNE_API_KEY`). It runs the tests, then `sync_dune.py --full`, because there's no `state/` cache on the runner. The first run on 2026-11-21 took 424 s with 33 Taostats calls and no 429s. It doesn't touch the Dune queries or dashboard.
 - Only SN8; generalise `NETUID` / table names to sync other subnets.
 - No Dune queries or dashboards are stored here; they live in the Dune account under the `blockchain_explorators` namespace.
 - Add another data source (vanta validator public data; see `../vanta/docs/dune_plan.md`)
