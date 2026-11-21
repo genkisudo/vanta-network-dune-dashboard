@@ -11,6 +11,7 @@ Dune doesn't index Bittensor, so a small Python sync pulls the data from APIs an
 flowchart LR
   V[vantatrading.io/verify.json<br/>official payout ledger] --> S
   T[Taostats API<br/>SN8 pool, burns, reserve] --> S
+  VA[Vanta validator API<br/>traders, 30-day volume] --> S
   S[sync_dune.py<br/>GitHub Actions, daily 06:00 UTC] -->|full replace| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
   B[(Dune native Base data<br/>USDC payout wallet)] --> Q
   D --> Q[dune/*.sql saved queries]
@@ -26,6 +27,7 @@ flowchart LR
 | `taostats_sn8_snapshot` | Latest pool state and 24h market stats | Taostats `/v1/subnets/pools*` |
 | `taostats_sn8_pool_history` | Daily pool snapshots | Taostats `/v1/subnets/pools/history` |
 | `taostats_sn8_alpha_burns` | Every SN8 `burn_alpha` call | Taostats `/v1/subnets/burns` |
+| `vanta_network_snapshot` | Total traders (eliminated included) and 30-day trading volume (USD) | Validator `/collateral/`, `/miner-positions?tier=0` |
 
 Every run fully replaces each table, so a rerun never duplicates rows. The run stops before touching Dune if a fetch comes back empty. The dashboard's reserve figure adds the USDC held by the Base payout wallet, read from Dune's native Base data in `dune/kpis.sql`.
 
@@ -33,7 +35,7 @@ Every run fully replaces each table, so a rerun never duplicates rows. The run s
 
 ```bash
 pip install requests
-printf 'TAOSTATS_API_KEY=...\nDUNE_API_KEY=...\n' > .env   # fill in your keys
+printf 'TAOSTATS_API_KEY=...\nDUNE_API_KEY=...\nVALIDATOR_API_KEY=...\n' > .env   # fill in your keys (validator key optional)
 python3 -m unittest -v test_sync_dune test_publish   # offline tests
 python3 sync_dune.py            # sync (about 3 min; Taostats free tier allows ~5 calls/min)
 python3 dune/publish.py --dry-run   # preview dashboard query updates (no API calls)
@@ -49,17 +51,16 @@ python3 dune/publish.py --dry-run   # preview dashboard query updates (no API ca
 | `dune/` | Saved dashboard SQL, `publish.py`, and `ids.json` (Dune IDs; keep it, or reruns create duplicates) |
 | `test_*.py` | Offline unit tests |
 | `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, `VALIDATOR_API_KEY`) |
+| `docs/validator_api.md` | Validator API notes: endpoints, errors, sizes, freshness |
 | `AGENTS.md`, `CLAUDE.md`, `taostats.md` | Detailed context for contributors and AI agents |
 
-## Next step: Validator data
+## Validator data (live since 2026-11-21)
 
-Add Vanta network metrics from the **Vanta validator REST API** (`https://validator.mainnet.vantatrading.io`) using our validator API key. These are the same kinds of figures [Payout Junction](https://payoutjunction.com/firms/vanta-trading) shows next to payouts:
+`vanta_network_snapshot` holds one row of Vanta network totals from the **Vanta validator REST API** (`https://validator.mainnet.vantatrading.io`):
+- **Total traders**: entity trader accounts, eliminated ones included. This is the same definition as "Traders Over Time" on [vantanetwork.io/metrics](https://www.vantanetwork.io/metrics).
+- **30-day trading volume** in USD. Our key is tier 0, which delays position data by 24 h, so the window ends about a day before each sync.
 
-- Pass rate: all-time and for the last 7/30/90 days, and by account size
-- Evaluations started, running and finished; funded traders still trading; funded traders eliminated
-- How evaluations end: passed, drawdown or daily loss limit, inactive, deregistered
-
-Sources: `/statistics`, `/eliminations`, `/hl-leaderboard` and `/challenge-period`. The key is tier 0, so positions have a 24 h delay (aggregates are unaffected). We'll publish **aggregates only** and cross-check them against Payout Junction, as we did for payouts. If the validator API fails, the sync skips only the validator tables, keeping their last good data, and still updates payouts and the reserve. Details and plan: [AGENTS.md → Next step: Validator data](AGENTS.md#next-step-validator-data).
+Only aggregates are published, never per-trader positions or P&L. If the validator API fails, the sync skips only this table, keeping its last good data, and still updates everything else. Pass rate and elimination reasons are on hold: Payout Junction's exact rules need data our tier-0 key can't see. API notes: [docs/validator_api.md](docs/validator_api.md).
 
 ## Target architecture on GCP (proposal)
 
@@ -101,4 +102,13 @@ flowchart LR
 | Site serving | Static JSON on a CDN: cheapest, no query cost | API on Cloud Run or Vercel: dynamic filters, more to run |
 | Dune | Upload marts: one source of truth, small lag | Keep on-chain logic in DuneSQL, upload only off-chain data |
 
+**Storage: DuckDB first, BigQuery later.** For the planned dbt + Prefect step, start with **DuckDB** (`dbt-duckdb`). The data is small (a few thousand rows a day), the job runs once a day, and Dune is the only consumer. DuckDB costs nothing, runs inside the same job, and needs no cloud account or credentials. The catch is that it's a single file: persist it between runs yourself (an Actions cache, like the burns cache, or object storage such as GCS, S3 or R2), and only one writer can use it at a time. Move to BigQuery when several people or tools need to query the data, or when the raw history grows large. dbt models carry over with few changes.
+
 **When to switch:** stay on the current GitHub Actions setup while Dune is the only consumer. Move to GCP once a second consumer (website or BI) or a third data source is added, and adopt Composer or Dagster only when there are more than about 5 sources or the dependencies get complex.
+
+## Next steps (small changes, high impact)
+
+1. **Keep daily history instead of overwriting.** Append each day's `vanta_network_snapshot` and `vanta_reserve_snapshot` row to a `*_history` table instead of replacing it. This gives "traders over time", "volume over time" and "reserve over time" charts. The API can't return past snapshots, so every day we wait is history lost. It's about 20 lines and one Dune table each.
+2. **Make skipped or failed data visible.** Today, when the validator step is skipped, the run still exits 0 and nobody notices. Have the run write a GitHub Actions job summary or warning when anything is skipped, and turn on failure email for the workflow. Also show "data as of" times on the dashboard, from `synced_at` and `volume_window_end`, so stale numbers are obvious.
+3. **Use counters and charts instead of tables.** Show the headline KPIs (total paid, reserve, traders, 30-day volume) as Dune counter widgets, and add a monthly payouts bar chart from `vanta_payouts`. The dashboard is easier to read at a glance, and it's a few `publish.py` calls with no new data.
+4. **Pin dependencies.** Add `requirements.txt` with pinned `requests`, and later dbt and Prefect, and use it in `sync.yml`. That keeps the daily job reproducible and prepares the dbt + Prefect move.
