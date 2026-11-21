@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Publish the Vanta payouts dashboard to Dune with the `dune` CLI (idempotent).
 
-Usage: python3 dune/publish.py [--dry-run] [query_key ...]   (keys limit SQL updates, e.g. kpis)
+Usage: python3 dune/publish.py [--dry-run] [--viz] [query_key ...]   (--viz also updates table columns, +1 call per query;
+       --dashboard re-sends the intro text + all widgets, +1 call)
+         (keys limit SQL updates, e.g. kpis)
 
 - Saved query per dune/<key>.sql. First run creates it; later runs `dune query update` the SQL.
 - One table visualization per query and one dashboard, created only if missing.
@@ -14,12 +16,13 @@ import json, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 IDS = os.path.join(HERE, "ids.json")
-GAP = 3.0  # seconds between Dune calls
+GAP = 10.0  # seconds between Dune calls (be gentle: free plan rate limits)
 DASHBOARD = "Vanta Trading Payouts & Reserve"
 INTRO = ("# Vanta Trading payouts & on-chain reserve\n"
-         "Bittensor SN8 alpha paid from the Vanta Trading reserve wallet "
-         "`5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` since 2026-06-01, internal Vanta wallets excluded. "
-         "USD 'now' = alpha x current SN8 pool price x current TAO/USD. Source: Taostats API, synced by sync_dune.py.")
+         "On-chain trader payouts since 2026-06-01 from Vanta's public ledger (vantatrading.io/verify.json): USDC on Base "
+         "and SN8 on Bittensor. Bank payouts are not included. Reserve = SN8 alpha in the reserve wallet "
+         "`5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha x pool price x TAO/USD, Taostats) + USDC in the Base "
+         "payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`. Synced daily by sync_dune.py.")
 
 
 def cols(*names):
@@ -27,14 +30,14 @@ def cols(*names):
                                              "isHidden": False} for n, t in names]}
 
 
-PAYOUT_COLS = cols(("ts", "Time (UTC)"), ("recipient", "Recipient"), ("alpha", "Alpha"), ("tao_value", "TAO"),
-                   ("usd_at_payout", "USD at payout"), ("extrinsic_id", "Extrinsic"))
+PAYOUT_COLS = cols(("ts", "Paid (UTC)"), ("amount_usd", "USD"), ("network", "Network"), ("asset", "Asset"),
+                   ("subaccount_id", "Subaccount"), ("explorer_url", "Transaction"))
 QUERIES = [  # (key, query name, viz name, viz options)
     ("kpis", "Vanta payouts KPIs + reserve", "Payout KPIs & reserve", cols(
-        ("payouts", "Payouts"), ("recipients", "Recipients"), ("total_alpha", "Total α"), ("avg_alpha", "Avg α"),
-        ("median_alpha", "Median α"), ("total_usd_now", "Total USD (now)"), ("avg_usd_now", "Avg USD (now)"),
-        ("median_usd_now", "Median USD (now)"), ("reserve_alpha", "Reserve α"), ("reserve_usd", "Reserve USD"),
-        ("reserve_as_of", "Reserve as of"))),
+        ("payouts", "Payouts"), ("subaccounts_paid", "Subaccounts paid"), ("total_usd", "Total paid (USD)"),
+        ("avg_usd", "Average (USD)"), ("median_usd", "Median (USD)"), ("largest_usd", "Largest (USD)"),
+        ("last_30d_usd", "Last 30 days (USD)"), ("reserve_usd", "Reserve (USD)"), ("reserve_sn8_alpha", "Reserve SN8 α"),
+        ("reserve_usdc", "Reserve USDC"), ("reserve_as_of", "Reserve as of"))),
     ("top_payouts", "Vanta top 10 payouts", "Top 10 largest payouts", PAYOUT_COLS),
     ("last_payouts", "Vanta last 10 payouts", "Last 10 payouts", PAYOUT_COLS),
 ]
@@ -100,12 +103,21 @@ def main():
                 q["query_id"] = get_id(dune("query", "create", "--name", name, "--sql", sql, dry=dry), "query_id", "id")
                 save()
                 print(f"created query {key} #{q['query_id']}")
-            if not q.get("viz_id"):
+            if q.get("viz_id") and "--viz" in sys.argv:
+                dune("viz", "update", str(q["viz_id"]), "--name", viz_name, "--options", json.dumps(opts), dry=dry)
+                print(f"updated viz {key} #{q['viz_id']}")
+            elif not q.get("viz_id"):
                 q["viz_id"] = get_id(dune("viz", "create", "--query-id", str(q["query_id"]), "--name", viz_name,
                                           "--type", "table", "--options", json.dumps(opts), dry=dry),
                                      "visualization_id", "id")
                 save()
                 print(f"created viz {key} #{q['viz_id']}")
+        if ids.get("dashboard_id") and "--dashboard" in sys.argv:  # replaces ALL widgets, so send text + every viz
+            dune("dashboard", "update", str(ids["dashboard_id"]), "--columns-per-row", "1",
+                 "--text-widgets", json.dumps([{"text": INTRO}]),
+                 "--visualization-widgets", json.dumps([{"visualization_id": ids[k]["viz_id"]} for k, *_ in QUERIES]),
+                 dry=dry)
+            print(f"updated dashboard #{ids['dashboard_id']}")
         if not ids.get("dashboard_id"):
             res = dune("dashboard", "create", "--name", DASHBOARD, "--columns-per-row", "1",
                        "--text-widgets", json.dumps([{"text": INTRO}]),

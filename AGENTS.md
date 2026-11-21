@@ -3,7 +3,7 @@
 Context file for AI agents working on this project. Read this before changing or running the code.
 
 ## Goal
-Track **Vanta Trading payouts** (SN8 alpha paid from the reserve wallet to traders) and the **on-chain reserve balance** on a public Dune dashboard. Data comes from the Taostats explorer API, because Dune does not index Bittensor.
+Track **Vanta Trading payouts** (on-chain trader payouts in USD, from Vanta's public ledger) and the **on-chain reserve balance** on a public Dune dashboard. Payouts come from `https://www.vantatrading.io/verify.json`; SN8 market and reserve data come from the Taostats explorer API, because Dune does not index Bittensor.
 
 ## What it does
 `sync_dune.py` pulls on-chain market data for **Vanta**, Bittensor subnet 8 (`netuid = 8`, formerly Taoshi/PTN), from the **Taostats** API (`https://api.taostats.io`, new `/v1` endpoints) and uploads it to **Dune** as uploaded tables (`https://api.dune.com/api/v1/uploads`), so it can be queried and charted in Dune dashboards.
@@ -18,7 +18,7 @@ python3 sync_dune.py --full   # ignore the local burns cache and backfill everyt
 ```
 Optional env: `DUNE_NAMESPACE` (default `blockchain_explorators`), `DUNE_PRIVATE` (default `0`).
 Dependency: `requests` (Python 3).
-Tests (offline, mocked, <1 s): `python3 -m unittest -v test_sync_dune test_publish`. They cover unit conversion, the payout filter, reserve sums, rate-limit spacing and 429 retries, and the empty-data safety check. Exit codes: 0 ok, 1 sync failed, 2 missing env var.
+Tests (offline, mocked, <1 s): `python3 -m unittest -v test_sync_dune test_publish`. They cover unit conversion, the payout and outflow filters, verify.json retries, reserve sums, rate-limit spacing and 429 retries, and the empty-data safety check. Exit codes: 0 ok, 1 sync failed, 2 missing env var.
 
 ## Output tables (Dune)
 Each run **fully replaces** every table (create-if-missing → clear → insert NDJSON), so reruns never duplicate rows.
@@ -28,27 +28,27 @@ Each run **fully replaces** every table (create-if-missing → clear → insert 
 | `dune.blockchain_explorators.taostats_sn8_snapshot` | 1 row: latest pool state + 24h market aggregates (volume, buys/sells, buyers/sellers, high/low, 1h/1d/1w/1m price change), `synced_at` | `/v1/subnets/pools`, `/v1/subnets/pools/aggregate` |
 | `dune.blockchain_explorators.taostats_sn8_pool_history` | Daily pool snapshots: alpha price (TAO), market cap, liquidity, TAO/alpha in pool, alpha staked, total alpha, root_prop | `/v1/subnets/pools/history` (`frequency=by_day`) |
 | `dune.blockchain_explorators.taostats_sn8_alpha_burns` | Every SN8 `burn_alpha` call: ts, block, extrinsic_id, hotkey, coldkey, alpha_burned, tao_value | `/v1/subnets/burns` |
-| `dune.blockchain_explorators.vanta_reserve_payouts` | Every payout since 2026-06-01: ts, block, extrinsic_id, recipient, hotkey, alpha, tao_value, usd_value (at payout time), alpha_price_tao | `/v1/subnets/stake-events` (`coldkey=reserve`, `is_transfer=true`) |
+| `dune.blockchain_explorators.vanta_payouts` | Vanta's official on-chain trader payouts since 2026-06-01: ts, amount_usd, network, asset, tx_hash, explorer_url, subaccount_id, subaccount_url. Mostly USDC on Base, some SN8 on Bittensor | `verify.json` (no key) |
+| `dune.blockchain_explorators.vanta_reserve_outflows` | SN8 alpha transfers out of the reserve since 2026-06-01, internal wallets excluded: ts, block, extrinsic_id, recipient, hotkey, alpha, tao_value, usd_value (at transfer time), alpha_price_tao. Treasury movements, **not** trader payouts | `/v1/subnets/stake-events` (`coldkey=reserve`, `is_transfer=true`) |
 | `dune.blockchain_explorators.vanta_reserve_snapshot` | 1 row: reserve SN8 alpha balance, its TAO value, free TAO, TAO/USD price, total USD | `/v1/accounts/{address}`, `/v1/price?asset=tao` |
 
 ### Payout definition
-- A payout is a stake event with `is_transfer=true` and `action=unstake` on coldkey = reserve: SN8 alpha moved from the reserve to `transfer_address` (the trader). Events with `action=stake` are incoming transfers and are ignored.
-- Transfers to **internal wallets** are excluded (`INTERNAL` in the script): the reserve, buyback `5CXSLbyK…`, `5EjfvkK5…7jc5` (the coldkey that makes the SN8 alpha burns) and `5F6tnxzA…jw8y` (Vanta wallet with large round transfers both ways). These were confirmed by the user on 2026-11-21. Add new Vanta wallets there.
-- Alpha only. The reserve's TAO transfers (almost all 0.01 TAO account-activation dust) are not payouts.
-- The payouts table is fully re-fetched each run (~3 calls for ~460 events); no cache.
-- Units: amounts in α. USD on the dashboard = α × current pool price × current TAO/USD (from the reserve snapshot); `usd_value` also keeps Taostats' USD at payout time.
-- **`5FX6TJDE…Ehk2` = primary Vanta Trading alpha distribution wallet** (label from the user, 2026-11-21, pending confirmation from the Vanta team). It receives exactly 1,000 α about twice a day at hh:00:48 (46 transfers, ~41k α since 2026-10-26). It is **still counted as a payout** (`DISTRIBUTION` in the script, not in `INTERNAL`). If Vanta confirms it only forwards alpha to traders, move it to `INTERNAL` and track its outgoing transfers as payouts instead, otherwise payouts are double-counted or misattributed.
+- **Payouts = Vanta's official ledger** (`VERIFY_URL`, public, no key). Only rows with `status=onchain` and a `tx_hash` are kept (`reference`/`withheld` rows can't be verified on-chain), from `PAYOUTS_SINCE`. They're deduplicated on (tx_hash, subaccount_id, amount_usd, ts), because one tx can pay several subaccounts. Amounts are already in USD. Bank payouts aren't in the ledger.
+- The download retries network errors, 429 and 5xx up to `VERIFY_RETRIES` (3) times with 15/30/45 s backoff. Other 4xx codes fail immediately.
+- **Reserve outflows** (`vanta_reserve_outflows`) are the old Taostats-based definition, kept for treasury analysis: stake events with `is_transfer=true` and `action=unstake` on coldkey = reserve (SN8 alpha moved to `transfer_address`). Incoming `action=stake` events are ignored. Transfers to **internal wallets** are excluded (`INTERNAL`): the reserve, buyback `5CXSLbyK…`, `5EjfvkK5…7jc5` (burn coldkey) and `5F6tnxzA…jw8y` (Vanta wallet). Alpha only; the reserve's TAO dust transfers are ignored. They're not trader payouts, since most of those are USDC on Base.
+- `5FX6TJDE…Ehk2` (`DISTRIBUTION`, label pending Vanta confirmation) is the primary alpha distribution wallet. It gets 1,000 α about twice a day and stays in the outflows table (it isn't in `INTERNAL`).
 - Free Taostats plan: `/v1/alpha/portfolio` returns 403, so the reserve balance comes from `/v1/accounts/{address}` `alpha_balances` (netuid 8, summed across hotkeys).
+- **Dashboard reserve** = SN8 reserve USD (`vanta_reserve_snapshot.total_usd`) + USDC held by the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`, computed in `dune/kpis.sql` from Dune's native Base transfers.
 
 ## Dashboard (saved on Dune, reproducible)
 Public dashboard: https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve (id 223302, created 2026-11-21).
-- `dune/*.sql` holds the saved queries, one file per query: `kpis.sql` (payout count, recipients, total/avg/median in α and USD now, plus the current reserve), `top_payouts.sql`, `last_payouts.sql`.
+- `dune/*.sql` holds the saved queries, one file per query: `kpis.sql` (payout count, subaccounts paid, total/avg/median/largest/last-30-days in USD, plus the reserve in SN8 and USDC), `top_payouts.sql`, `last_payouts.sql`.
 - `dune/publish.py` publishes them with the `dune` CLI: it creates each query, a table viz per query, and the dashboard only if they are missing. Otherwise it runs `dune query update` with the SQL. IDs are kept in `dune/ids.json` (query 9168090/9168092/9168094, viz 13221006/13221008/13221011). Don't delete it, or reruns create duplicates.
   - `python3 dune/publish.py --dry-run` prints the planned calls (0 API calls).
   - `python3 dune/publish.py kpis` updates one query (1 call). With no args it updates all 3 (3 calls). Creating from scratch is 7 calls.
-- The median is exact (sorted array). `approx_percentile` gave 88.0 α against an exact 76.3 α.
+- The median is exact (sorted array), not `approx_percentile`.
 - **Budget Dune calls.** The free plan returns 429 on API query execution (`dune query run-sql` / `run`) after a few runs. Keep each session to about 10 Dune CLI calls, and check results in the Dune UI. Queries re-execute when the dashboard is viewed or refreshed there.
-- Verified 2026-11-21 (`dune query run 9168090`): 381 payouts, 165 recipients, 115,127.45 α, reserve 29,706.86 α ≈ $204,032. This matches the local Taostats calculation.
+- Verified 2026-11-21 under the old alpha-outflow definition, before the switch to `verify.json` (`dune query run 9168090`): 381 payouts, 165 recipients, 115,127.45 α, reserve 29,706.86 α ≈ $204,032. This matches the local Taostats calculation.
 - To add a widget: add `dune/<key>.sql` and an entry in `QUERIES` in `publish.py`. Adding to the existing dashboard then needs `dune dashboard update` (not automated yet).
 
 Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_history 625 rows (2025-02-14 → 2026-11-02), alpha_burns 3,556 rows (2026-01-31 → 2026-11-02), 7 Taostats calls, 89 s. 2026-11-21: first run with the payouts/reserve tables, OK in 150 s with 12 Taostats calls: payouts 381 rows, reserve 1 row. It found 381 payouts (2026-08-10 → 2026-11-21, 165 recipients) and a reserve of ~29.7k α (~$204k).
@@ -78,11 +78,10 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `openapi.json`, `llms.txt` — Taostats API reference captured during development.
 - `taostats.md` — Taostats "Docs for AI agents" guide (`.md` page twins, `llms.txt`, MCP at `https://mcp.taostats.io/`, key hygiene).
 - `CLAUDE.md` — Claude Code instructions (imports this file).
-- `*.json`, `new.html`, `new.md`, `h1.txt`, `d.txt`, `scratch/` — raw API responses / scratch from exploration; safe to ignore.
 - Related planning docs (validator REST API, broader Dune plan) live in `/Users/genkisudo/Documents/vanta/docs/`.
 
 ## Ideas / not done
-- Scheduler: GitHub Actions `.github/workflows/sync.yml` runs daily at 06:00 UTC plus on manual dispatch (repo `genkisudo/vanta-network-dune-dashboard`, private; secrets `TAOSTATS_API_KEY`, `DUNE_API_KEY`). It runs the tests, then `sync_dune.py --full`, because there's no `state/` cache on the runner. The first run on 2026-11-21 took 424 s with 33 Taostats calls and no 429s. It doesn't touch the Dune queries or dashboard.
+- Scheduler: GitHub Actions `.github/workflows/sync.yml` runs daily at 06:00 UTC plus on manual dispatch (repo `genkisudo/vanta-network-dune-dashboard`, private; secrets `TAOSTATS_API_KEY`, `DUNE_API_KEY`). It runs the tests, restores `state/` (the burns cache) with `actions/cache` (a new key per run, restored by prefix), then runs `sync_dune.py` incrementally. If the cache is missing it backfills in full. The first run (`--full`, no cache, 2026-11-21) took 424 s with 33 Taostats calls and no 429s. It doesn't touch the Dune queries or dashboard.
 - Only SN8; generalise `NETUID` / table names to sync other subnets.
 - No Dune queries or dashboards are stored here; they live in the Dune account under the `blockchain_explorators` namespace.
 - Add another data source (vanta validator public data; see `../vanta/docs/dune_plan.md`)
@@ -114,7 +113,7 @@ Collateral contract (Bittensor EVM): 0xdb2e064f877b27Fcc83fb0DE98e718785aEdd072
 ### Key semantics
 - `price` is **TAO per alpha** (not USD). Alpha/USD = `price × TAO_USD`, e.g. 0.0379 × 180.74 ≈ $6.85 (2026-11-21; always read live values).
 - All rao amounts are decimal strings, the same as balances. Divide by 1e9 (`rao()`).
-- `tao_in_pool` (`total_tao`) and `alpha_in_pool` are the two sides of the constant-product AMM pool. `price = tao_in_pool / alpha_in_pool`, which checks out against `pool.json`.
+- `tao_in_pool` (`total_tao`) and `alpha_in_pool` are the two sides of the constant-product AMM pool. `price = tao_in_pool / alpha_in_pool`.
 - `alpha_out = total_alpha − alpha_in_pool` is the alpha that has left the pool (staked or held).
 - `root_prop`: e.g. 0.1316 means 13.16% of emission goes to root (TAO) stakers and the rest to subnet alpha stakers. *Unverified, so check the Taostats glossary before using it in a metric.*
 - `market_cap` and `liquidity` are in rao of TAO. Divide by 1e9 to get TAO, then multiply by TAO/USD.

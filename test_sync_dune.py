@@ -35,10 +35,10 @@ class Units(unittest.TestCase):
         self.assertIsNone(s.ts(None))
 
 
-class Payouts(unittest.TestCase):
+class Outflows(unittest.TestCase):
     def run_fetch(self, events):
         with mock.patch.object(s, "paged", return_value=events) as p:
-            out = s.fetch_payouts()
+            out = s.fetch_outflows()
         return out, p
 
     def test_filters_internal_and_incoming(self):
@@ -73,6 +73,51 @@ class Payouts(unittest.TestCase):
     def test_same_extrinsic_two_hotkeys_kept(self):
         out, _ = self.run_fetch([ev("unstake", TRADER, 10**9, "300-0001", "5H1"), ev("unstake", TRADER, 10**9, "300-0001", "5H2")])
         self.assertEqual(len(out), 2)
+
+
+class VantaPayouts(unittest.TestCase):
+    def fetch(self, body, code=200):
+        with mock.patch.object(s.requests, "get", return_value=Resp(code, body)), mock.patch.object(s.time, "sleep"):
+            return s.fetch_vanta_payouts()
+
+    def test_retries_transient_errors(self):
+        ok = Resp(200, {"ok": True, "payouts": []})
+        err = s.requests.ConnectionError("boom")
+        with mock.patch.object(s.requests, "get", side_effect=[err, Resp(503), ok]) as g, \
+                mock.patch.object(s.time, "sleep") as sl:
+            self.assertEqual(s.fetch_vanta_payouts(), [])
+        self.assertEqual(g.call_count, 3)
+        self.assertEqual([c.args[0] for c in sl.call_args_list], [15, 30])
+
+    def test_no_retry_on_4xx_and_gives_up(self):
+        with mock.patch.object(s.requests, "get", return_value=Resp(404)) as g, mock.patch.object(s.time, "sleep"):
+            self.assertRaises(RuntimeError, s.fetch_vanta_payouts)
+        self.assertEqual(g.call_count, 1)
+        with mock.patch.object(s.requests, "get", side_effect=s.requests.Timeout("t")) as g, \
+                mock.patch.object(s.time, "sleep"):
+            self.assertRaises(RuntimeError, s.fetch_vanta_payouts)
+        self.assertEqual(g.call_count, s.VERIFY_RETRIES + 1)
+
+    def test_onchain_since_only(self):
+        row = lambda d, st, tx, usd=10.0: {"date_paid": d, "amount_usd": usd, "status": st, "network": "Base",
+                                           "asset": "USDC", "tx_hash": tx, "subaccount_id": "1"}
+        out = self.fetch({"ok": True, "payouts": [
+            row("2026-11-19T23:13:30.410Z", "onchain", "0xb", 2.95),
+            row("2026-08-24T10:00:00.000Z", "onchain", "0xa", 100111.47),
+            row("2026-11-11T00:00:00.000Z", "reference", None),      # no tx hash
+            row("2026-06-23T00:00:00.000Z", "withheld", None),
+            row("2026-05-31T23:59:59.000Z", "onchain", "0xold"),     # before PAYOUTS_SINCE
+            row("2026-11-19T23:13:30.410Z", "onchain", "0xb", 2.95),  # duplicate tx
+        ]})
+        self.assertEqual([r["tx_hash"] for r in out], ["0xa", "0xb"])
+        self.assertEqual(out[1]["ts"], "2026-11-19T23:13:30Z")
+        self.assertEqual(out[0]["amount_usd"], 100111.47)
+
+    def test_not_ok_or_http_error_raises(self):
+        with self.assertRaises(RuntimeError):
+            self.fetch({"ok": False, "payouts": []})
+        with self.assertRaises(RuntimeError):
+            self.fetch({}, 503)
 
 
 class Reserve(unittest.TestCase):
@@ -132,6 +177,21 @@ class RateLimit(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 s.taostats("/a", {})
 
+    def test_dune_429_backoff_then_ok(self):
+        s._last_dune[0] = 0.0
+        with mock.patch.dict(s.os.environ, {"DUNE_API_KEY": "k"}), \
+                mock.patch.object(s.requests, "request", side_effect=[Resp(429), Resp(200, {"ok": 1})]):
+            self.assertEqual(s.dune("POST", "/uploads"), {"ok": 1})
+        self.assertIn(60, self.sleeps)
+
+    def test_dune_gap_between_calls(self):
+        s._last_dune[0] = 0.0
+        with mock.patch.dict(s.os.environ, {"DUNE_API_KEY": "k"}), \
+                mock.patch.object(s.requests, "request", return_value=Resp(200, {})):
+            s.dune("POST", "/a")
+            s.dune("POST", "/b")
+        self.assertEqual(self.sleeps, [s.DUNE_GAP])
+
     def test_paged_follows_next_page(self):
         pages = [{"data": [1, 2], "pagination": {"next_page": 2}}, {"data": [3], "pagination": {"next_page": None}}]
         with mock.patch.object(s, "taostats", side_effect=pages) as t:
@@ -147,7 +207,8 @@ class SafetyCheck(unittest.TestCase):
                 mock.patch.object(s, "fetch_snapshot", return_value=rows), \
                 mock.patch.object(s, "fetch_pool_history", return_value=rows), \
                 mock.patch.object(s, "fetch_burns", return_value=rows), \
-                mock.patch.object(s, "fetch_payouts", return_value=[]), \
+                mock.patch.object(s, "fetch_vanta_payouts", return_value=[]), \
+                mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)

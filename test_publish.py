@@ -50,6 +50,12 @@ class Publish(unittest.TestCase):
         self.run_main("kpis")
         self.assertEqual(self.calls, [("query", "update")])
 
+    def test_dashboard_update_sends_all_widgets(self):
+        self.run_main()
+        self.calls.clear()
+        self.run_main("--dashboard", "none")  # no query key matches -> only the dashboard call
+        self.assertEqual(self.calls, [("dashboard", "update")])
+
     def test_get_id(self):
         self.assertEqual(p.get_id({"query_id": 5}, "query_id", "id"), 5)
         self.assertEqual(p.get_id({"raw": "Created query 9168090"}, "id"), 9168090)
