@@ -103,7 +103,8 @@ Add Vanta network metrics from the **Vanta validator REST API**, using the user'
 - Payout Junction counts an account promoted to Pro as a pass of the evaluation it came from, and leaves out direct-Pro and Instant Funded accounts. Match these rules or label the difference.
 
 **Plan (keep it simple, same pattern as the existing fetchers).**
-1. Add `VALIDATOR_API_KEY` to `.env` (done 2026-11-21) and as a GitHub Actions secret. Optional: `VALIDATOR_URL` (default above).
+1. ~~Add `VALIDATOR_API_KEY` to `.env` and as a GitHub Actions secret~~ (both done 2026-11-21). The workflow doesn't pass it to the sync yet: add `VALIDATOR_API_KEY: ${{ secrets.VALIDATOR_API_KEY }}` to the sync step's `env` along with the fetchers.
+   - **Resume here:** step 2, probing the validator API. Optional: `VALIDATOR_URL` (default above).
 2. Probe and save sample responses to `scratch/` first, then write the fetchers from the real fields (learn_validator_api.md has field notes, but code wins over docs).
 3. Write `fetch_validator_*()` → new tables, e.g. `vanta_validator_snapshot` (1 row of today's aggregates) and `vanta_evaluations` (1 row per account: size, status, start/end time, end reason). The per-account rows give 7/30/90-day windows without needing daily history.
 4. Write `dune/pass_rate.sql` etc., then `publish.py <key>` and `publish.py --dashboard none` (be gentle with Dune: about 10 calls a session).
@@ -112,7 +113,7 @@ Add Vanta network metrics from the **Vanta validator REST API**, using the user'
 **Rules.** Publish **aggregates only**: no per-trader positions or P&L, per Vanta's terms (`dune_plan.md`). Account-level status rows are okay only if they hold no positions. Keep the same safety check: abort before clearing Dune tables if a validator fetch comes back empty. **If the validator API fails, skip only the validator tables** (decided 2026-11-21). Log a warning, leave those Dune tables untouched (keep the last good data, never clear them), and keep updating payouts, reserve and the SN8 tables as normal. The run exits 0. Taostats or `verify.json` failures still fail the whole run, as before.
 
 ## Ideas / not done
-- Scheduler: GitHub Actions `.github/workflows/sync.yml` runs daily at 06:00 UTC plus on manual dispatch (repo `genkisudo/vanta-network-dune-dashboard`, private; secrets `TAOSTATS_API_KEY`, `DUNE_API_KEY`). It runs the tests, restores `state/` (the burns cache) with `actions/cache` (a new key per run, restored by prefix), then runs `sync_dune.py` incrementally. If the cache is missing it backfills in full. The first run (`--full`, no cache, 2026-11-21) took 424 s with 33 Taostats calls and no 429s. It doesn't touch the Dune queries or dashboard.
+- Scheduler: GitHub Actions `.github/workflows/sync.yml` runs daily at 06:00 UTC plus on manual dispatch (repo `genkisudo/vanta-network-dune-dashboard`, private; secrets `TAOSTATS_API_KEY`, `DUNE_API_KEY`, `VALIDATOR_API_KEY`). It runs the tests, restores `state/` (the burns cache) with `actions/cache` (a new key per run, restored by prefix), then runs `sync_dune.py` incrementally. If the cache is missing it backfills in full. The first run (`--full`, no cache, 2026-11-21) took 424 s with 33 Taostats calls and no 429s. It doesn't touch the Dune queries or dashboard.
 - Only SN8; generalise `NETUID` / table names to sync other subnets.
 - Reserve history (only the current balance is tracked) and the buyback wallet / EVM collateral contract.
 
