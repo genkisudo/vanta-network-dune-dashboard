@@ -75,7 +75,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 
 ## Files in this folder
 - `sync_dune.py` — the sync script (only code that matters).
-- `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`.
+- `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`. `dune/howtodune.md` is Dune's "Writing Efficient Queries" guide (docs.dune.com): use partition filters (`block_date`, `blockchain`) on big tables such as `tokens.transfers`, as `kpis.sql` does.
 - `test_publish.py` — offline tests for `dune/publish.py`.
 - `docs/validator_api.md` — Vanta validator REST API field notes (probed 2026-11-21): endpoints, errors, sizes, freshness, matches with Vanta's metrics page.
 - `test_sync_dune.py` — offline unit tests.
