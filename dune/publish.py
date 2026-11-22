@@ -35,7 +35,7 @@ def cols(*names, hidden=()):
 
 
 PAYOUT_COLS = cols(("ts", "Paid (UTC)"), ("amount_usd", "USD"), ("network", "Network"), ("asset", "Asset"),
-                   ("subaccount_id", "Subaccount"), ("explorer_url", "Transaction"))
+                   ("subaccount_id", "Subaccount"), ("explorer_url", "Transaction"), ("status", "Status"))
 QUERIES = [  # (key, query name, viz name, viz options)
     ("kpis", "Vanta payouts KPIs + reserve", "Payout KPIs & reserve", cols(
         ("payouts", "Payouts"), ("subaccounts_paid", "Subaccounts paid"), ("total_usd", "Total paid (USD)"),
