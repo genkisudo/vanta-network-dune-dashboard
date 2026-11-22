@@ -25,5 +25,18 @@
   },
   "tile_traders": {
     "viz_id": 13223428
+  },
+  "buyback": {
+    "query_id": 9171038,
+    "viz_id": 13224020
+  },
+  "tile_buyback_received": {
+    "viz_id": 13224022
+  },
+  "tile_buyback_deployed": {
+    "viz_id": 13224023
+  },
+  "tile_buyback_deployed_usd": {
+    "viz_id": 13224025
   }
 }

@@ -31,10 +31,11 @@ MIN_GAP = 13.0          # seconds between Taostats calls (~4.6/min, under the ~5
 MAX_429_RETRIES = 4
 OVERLAP_BLOCKS = 600    # re-fetch the last ~2h of burns each run to catch late indexing
 
+BUYBACK = "5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK"   # Vanta buyback wallet
 RESERVE = "5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn"   # Vanta Trading reserve (pays traders)
 INTERNAL = {                                                    # transfers to these are not payouts
     RESERVE,
-    "5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK",  # buyback wallet
+    BUYBACK,
     "5EjfvkK5NzwDegKAub73rXDrgwUxnEuo26Dsi4mGJ6FV7jc5",  # coldkey that does the SN8 alpha burns
     "5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y",  # Vanta wallet (large round transfers both ways)
 }
@@ -206,6 +207,20 @@ def fetch_outflows():
     return sorted({r["extrinsic_id"] + r["hotkey"]: r for r in out}.values(), key=lambda r: (r["block_number"], r["extrinsic_id"]))
 
 
+def fetch_buyback():
+    """Every SN8 stake event of the buyback wallet. direction: buy (alpha bought with TAO),
+    transfer_in (alpha received), transfer_out (alpha sent away = 'deployed'). usd = value when it settled."""
+    rows = paged("/v1/subnets/stake-events", {"coldkey": BUYBACK, "netuid": NETUID, "order_dir": "asc"})
+    out = [{
+        "ts": ts(d["timestamp"]), "block_number": d["block_number"], "extrinsic_id": d.get("extrinsic_id"),
+        "direction": ("transfer_in" if d["action"] == "stake" else "transfer_out") if d.get("is_transfer")
+        else ("buy" if d["action"] == "stake" else "sell"),
+        "counterparty": d.get("transfer_address"), "hotkey": d["hotkey"], "alpha": rao(d["alpha"]),
+        "tao_value": rao(d.get("amount")), "usd_value": num(d.get("usd")), "alpha_price_tao": num(d.get("alpha_price_in_tao")),
+    } for d in rows]
+    return sorted({(r["extrinsic_id"], r["hotkey"], r["direction"]): r for r in out}.values(), key=lambda r: (r["block_number"], r["extrinsic_id"] or ""))
+
+
 def fetch_vanta_payouts():
     for attempt in range(VERIFY_RETRIES + 1):  # single source of the dashboard's payouts: retry blips
         try:
@@ -373,6 +388,9 @@ VPAYOUT_SCHEMA = [col("ts", T, False), col("amount_usd", D, False), col("network
                   col("tx_hash", V, False), col("explorer_url", V), col("subaccount_id", V), col("subaccount_url", V)]
 NETWORK_SCHEMA = [col("total_traders", I, False), col("volume_30d_usd", D, False), col("volume_window_start", T),
                   col("volume_window_end", T), col("data_lag_hours", D), col("synced_at", T, False)]
+BUYBACK_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("direction", V, False),
+                  col("counterparty", V), col("hotkey", V), col("alpha", D, False), col("tao_value", D), col("usd_value", D),
+                  col("alpha_price_tao", D)]
 RESERVE_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("wallet", V)] + [col(c, D) for c in (
     "alpha_balance", "alpha_value_tao", "alpha_price_tao", "free_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
 
@@ -395,6 +413,7 @@ def main():
         payouts = fetch_vanta_payouts()
         outflows = fetch_outflows()
         reserve = fetch_reserve()
+        buyback = fetch_buyback()
         network = fetch_network_snapshot()  # validator API: None = skip only this table
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
                  len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
@@ -402,7 +421,7 @@ def main():
         log.info("fetched: snapshot=%d pool_history=%d (%s..%s) burns=%d (%s..%s)", len(snap), len(hist),
                  hist[0]["ts"] if hist else None, hist[-1]["ts"] if hist else None, len(burns),
                  burns[0]["ts"] if burns else None, burns[-1]["ts"] if burns else None)
-        if not hist or not burns or not payouts or not outflows or not reserve[0]["alpha_balance"]:
+        if not hist or not burns or not payouts or not outflows or not reserve[0]["alpha_balance"] or not buyback:
             raise RuntimeError("empty dataset from Taostats; refusing to clear Dune tables")
         names = [
             replace_table("taostats_sn8_snapshot", "SN8 Vanta latest pool + 24h market (Taostats). TAO units.", SNAP_SCHEMA, snap),
@@ -410,6 +429,7 @@ def main():
             replace_table("taostats_sn8_alpha_burns", "SN8 Vanta burn_alpha calls (Taostats /v1/subnets/burns). alpha units.", BURN_SCHEMA, burns),
             replace_table("vanta_payouts", f"Vanta Trading official on-chain trader payouts in USD since {PAYOUTS_SINCE} (USDC on Base + SN8 on Bittensor), from {VERIFY_URL}.", VPAYOUT_SCHEMA, payouts),
             replace_table("vanta_reserve_outflows", f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events). Treasury movements, not trader payouts.", PAYOUT_SCHEMA, outflows),
+            replace_table("vanta_buyback_events", f"SN8 stake events of the Vanta buyback wallet {BUYBACK} (Taostats stake-events): buys, transfers in/out. usd_value at settlement.", BUYBACK_SCHEMA, buyback),
             replace_table("vanta_reserve_snapshot", "Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA, reserve),
         ]
         if network:

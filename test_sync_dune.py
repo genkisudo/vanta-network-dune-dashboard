@@ -140,6 +140,20 @@ class Reserve(unittest.TestCase):
         self.assertEqual(r["total_usd"], 12600.0)
 
 
+class Buyback(unittest.TestCase):
+    def test_directions(self):
+        ev = lambda a, t, x: {"timestamp": "2026-10-01T00:00:00.000Z", "block_number": 1, "extrinsic_id": x, "action": a,
+                              "is_transfer": t, "transfer_address": "5X" if t else None, "hotkey": "h",
+                              "alpha": "2000000000", "amount": "1000000000", "usd": "15.5", "alpha_price_in_tao": "0.5"}
+        rows = [ev("stake", False, "1"), ev("stake", True, "2"), ev("unstake", True, "3"), ev("unstake", False, "4"),
+                ev("stake", False, "1")]  # duplicate dropped
+        with mock.patch.object(s, "paged", return_value=rows) as p:
+            out = s.fetch_buyback()
+        self.assertEqual(p.call_args.args[1]["coldkey"], s.BUYBACK)
+        self.assertEqual([r["direction"] for r in out], ["buy", "transfer_in", "transfer_out", "sell"])
+        self.assertEqual((out[0]["alpha"], out[0]["usd_value"]), (2.0, 15.5))
+
+
 class RateLimit(unittest.TestCase):
     def setUp(self):
         self.clock = [1000.0]
@@ -212,6 +226,7 @@ class SafetyCheck(unittest.TestCase):
                 mock.patch.object(s, "fetch_vanta_payouts", return_value=[]), \
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)
@@ -227,10 +242,11 @@ class SafetyCheck(unittest.TestCase):
                 mock.patch.object(s, "fetch_vanta_payouts", return_value=[{"amount_usd": 1.0, "ts": "t"}]), \
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
             self.assertEqual(s.main(), 0)
-        self.assertEqual(rep.call_count, 6)
+        self.assertEqual(rep.call_count, 7)
         self.assertNotIn("vanta_network_snapshot", [c.args[0] for c in rep.call_args_list])
 
 
