@@ -46,6 +46,11 @@ There are four sources. **Taostats** is a Bittensor block explorer API: it cover
 | Total traders | **Vanta validator API** | `/collateral/` → `vanta_network_snapshot` | Trader subaccounts with collateral, eliminated included |
 | 30-day trading volume | **Vanta validator API** | `/miner-positions?tier=0` → `vanta_network_snapshot` | USD notional: Σ \|order value\| of every order in the 30 days to *Volume to*. Turnover, not profit. ~24 h data delay (tier-0 key), so it can differ from vantanetwork.io by a few % |
 
+### Network numbers in detail
+
+- **30-day trading volume** is total USD notional traded on Vanta: the sum of the absolute USD value of every order (opening and closing) in the 30 days to *Volume to (UTC)*. It measures turnover, not profit or capital. Source: Vanta validator API `/miner-positions`. Our key is tier 0, so the data is delayed ~24 h and the window ends about a day before the sync. Vanta's metrics page uses a window that ends when you read it, so its figure can differ by a few % (2026-11-22: Vanta $2.26B, ours $2.42B).
+- **Total traders** is every trader subaccount with a collateral record, eliminated ones included (validator `/collateral/`, the same definition as Vanta's "Traders Over Time").
+
 Keys: Taostats needs `TAOSTATS_API_KEY`, the validator API needs `VALIDATOR_API_KEY`, and `verify.json` needs none.
 
 ## Quick start
