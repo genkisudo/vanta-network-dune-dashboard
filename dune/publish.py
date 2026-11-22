@@ -2,13 +2,16 @@
 """Publish the Vanta payouts dashboard to Dune with the `dune` CLI (idempotent).
 
 Usage: python3 dune/publish.py [--dry-run] [--viz] [query_key ...]   (--viz also updates table columns, +1 call per query;
-       --dashboard re-sends the intro text + all widgets, +1 call)
+       --dashboard re-sends all widgets from dashboard.json, +1 call; --pull-dashboard saves the live layout, 1 call)
          (keys limit SQL updates, e.g. kpis)
 
 - Saved query per dune/<key>.sql. First run creates it; later runs `dune query update` the SQL.
 - One table visualization per query and one dashboard, created only if missing.
 - Dune IDs are stored in dune/ids.json, so reruns never duplicate. Commit/keep that file.
-- Every CLI call is an API call against the free plan's rate limit: create-all = 9 calls,
+- The dashboard layout (text widgets, widget order and positions) lives in dune/dashboard.json. Dune replaces ALL
+  widgets on update, so edit that file, not the Dune UI. If you did edit on dune.com, run --pull-dashboard (1 call)
+  first to save the live layout into dashboard.json before any --dashboard update.
+- Every CLI call is an API call against the free plan's rate limit: create-all = 10 calls,
   later SQL-only updates = 4 calls. Stops at the first error and saves IDs so far.
 Needs DUNE_API_KEY (read from ../.env, which overrides the shell env, like sync_dune.py).
 """
@@ -18,12 +21,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 IDS = os.path.join(HERE, "ids.json")
 GAP = 10.0  # seconds between Dune calls (be gentle: free plan rate limits)
 DASHBOARD = "Vanta Trading Payouts & Reserve"
-INTRO = ("# Vanta Trading payouts & on-chain reserve\n"
-         "On-chain trader payouts since 2026-06-01 from Vanta's public ledger (vantatrading.io/verify.json): USDC on Base "
-         "and SN8 on Bittensor. Bank payouts are not included. Reserve = SN8 alpha in the reserve wallet "
-         "`5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha x pool price x TAO/USD, Taostats) + USDC in the Base "
-         "payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`. Network totals (traders incl. eliminated, 30-day "
-         "trading volume) come from the Vanta validator API, with a ~24 h data delay on volume. Synced daily by sync_dune.py.")
+LAYOUT = os.path.join(HERE, "dashboard.json")  # text widgets + every widget's position; the dashboard's source of truth
 
 
 def cols(*names, hidden=()):
@@ -81,6 +79,40 @@ def dune(*args, dry=False):
         return {"raw": r.stdout}
 
 
+def load_layout():
+    return json.load(open(LAYOUT, encoding="utf-8"))
+
+
+def widgets(ids, layout):
+    """Text and visualization widgets with positions, for dashboard create/update."""
+    placed = {w["query"] for w in layout["visualization_widgets"]}
+    missing = [k for k, *_ in QUERIES if k not in placed]  # new queries go below everything else
+    bottom = max([w["position"]["row"] + w["position"]["size_y"]
+                  for w in layout["text_widgets"] + layout["visualization_widgets"]] or [0])
+    viz = [{"visualization_id": ids[w["query"]]["viz_id"], "position": w["position"]} for w in layout["visualization_widgets"]]
+    viz += [{"visualization_id": ids[k]["viz_id"], "position": {"row": bottom + 8 * n, "col": 0, "size_x": 6, "size_y": 8}}
+            for n, k in enumerate(missing)]
+    return layout["text_widgets"], viz
+
+
+def pull_layout(ids, dry):
+    """Save the live dashboard's widgets (incl. edits made on dune.com) into dashboard.json."""
+    d = dune("dashboard", "get", str(ids["dashboard_id"]), dry=dry)
+    if dry:
+        return
+    viz2key = {v["viz_id"]: k for k, v in ids.items() if isinstance(v, dict) and "viz_id" in v}
+    unknown = [w["visualization_id"] for w in d["visualization_widgets"] if w["visualization_id"] not in viz2key]
+    if unknown:
+        raise RuntimeError(f"dashboard has visualizations not in ids.json: {unknown}; add their queries first")
+    pos = lambda w: (w["position"]["row"], w["position"]["col"])
+    layout = {"text_widgets": [{"text": w["text"], "position": w["position"]} for w in sorted(d["text_widgets"], key=pos)],
+              "visualization_widgets": [{"query": viz2key[w["visualization_id"]], "position": w["position"]}
+                                        for w in sorted(d["visualization_widgets"], key=pos)]}
+    with open(LAYOUT, "w", encoding="utf-8") as f:
+        json.dump(layout, f, indent=2, ensure_ascii=False)
+    print(f"saved live layout to {LAYOUT}")
+
+
 def get_id(res, *keys):
     for k in keys:
         if isinstance(res, dict) and res.get(k) is not None:
@@ -121,22 +153,25 @@ def main():
                                      "visualization_id", "id")
                 save()
                 print(f"created viz {key} #{q['viz_id']}")
-        if ids.get("dashboard_id") and "--dashboard" in sys.argv:  # replaces ALL widgets, so send text + every viz
-            dune("dashboard", "update", str(ids["dashboard_id"]), "--columns-per-row", "1",
-                 "--text-widgets", json.dumps([{"text": INTRO}]),
-                 "--visualization-widgets", json.dumps([{"visualization_id": ids[k]["viz_id"]} for k, *_ in QUERIES]),
-                 dry=dry)
+        if ids.get("dashboard_id") and "--pull-dashboard" in sys.argv:
+            pull_layout(ids, dry)
+        if ids.get("dashboard_id") and "--dashboard" in sys.argv:  # replaces ALL widgets: send everything from dashboard.json
+            text, viz = widgets(ids, load_layout())
+            dune("dashboard", "update", str(ids["dashboard_id"]), "--text-widgets", json.dumps(text, ensure_ascii=False),
+                 "--visualization-widgets", json.dumps(viz), dry=dry)
             print(f"updated dashboard #{ids['dashboard_id']}")
         if not ids.get("dashboard_id"):
-            res = dune("dashboard", "create", "--name", DASHBOARD, "--columns-per-row", "1",
-                       "--text-widgets", json.dumps([{"text": INTRO}]),
-                       "--visualization-ids", ",".join(str(ids[k]["viz_id"]) for k, *_ in QUERIES), dry=dry)
+            text, viz = widgets(ids, load_layout())
+            res = dune("dashboard", "create", "--name", DASHBOARD,  # create can't set positions...
+                       "--visualization-ids", ",".join(str(w["visualization_id"]) for w in viz), dry=dry)
             ids["dashboard_id"] = get_id(res, "dashboard_id", "id")
             for k in ("url", "dashboard_url"):
                 if isinstance(res, dict) and res.get(k):
                     ids["dashboard_url"] = res[k]
             save()
             print(f"created dashboard #{ids['dashboard_id']} {ids.get('dashboard_url', '')}")
+            dune("dashboard", "update", str(ids["dashboard_id"]), "--text-widgets",  # ...so place everything after
+                 json.dumps(text, ensure_ascii=False), "--visualization-widgets", json.dumps(viz), dry=dry)
     finally:
         save()
         print(f"{calls[0]} Dune API calls")
