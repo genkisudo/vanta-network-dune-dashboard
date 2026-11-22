@@ -10,22 +10,30 @@ class Publish(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False).name
         os.remove(self.tmp)
-        self.calls = []
+        self.calls, self.full = [], []
+        self.live = None  # what `dashboard get` returns
         n = iter(range(100, 200))
 
         def dune(*args, dry=False):
             self.calls.append(args[:2])
+            self.full.append(args)
+            if args[:2] == ("dashboard", "get"):
+                return self.live
             return {"query_id": next(n)} if args[:2] == ("query", "create") else {"id": next(n), "url": "u"}
-        self.p = [mock.patch.object(p, "IDS", self.tmp), mock.patch.object(p, "dune", dune),
+        self.p = [mock.patch.object(p, "IDS", self.tmp),
+                  mock.patch.object(p, "LAYOUT", self.tmp + ".layout"), mock.patch.object(p, "dune", dune),
                   mock.patch.object(p, "load_env"), mock.patch.dict(os.environ, {"DUNE_API_KEY": "k"})]
         for x in self.p:
             x.start()
+        with open(self.tmp + ".layout", "w") as f:  # default: empty layout (all queries appended in order)
+            json.dump({"text_widgets": [], "visualization_widgets": []}, f)
 
     def tearDown(self):
         for x in self.p:
             x.stop()
-        if os.path.exists(self.tmp):
-            os.remove(self.tmp)
+        for f in (self.tmp, self.tmp + ".layout"):
+            if os.path.exists(f):
+                os.remove(f)
 
     def run_main(self, *argv):
         with mock.patch.object(sys, "argv", ["publish.py", *argv]), mock.patch("builtins.print"):
@@ -33,8 +41,8 @@ class Publish(unittest.TestCase):
 
     def test_first_run_creates_everything_once(self):
         self.run_main()
-        self.assertEqual(len(self.calls), 9)
-        self.assertEqual(self.calls[-1], ("dashboard", "create"))
+        self.assertEqual(len(self.calls), 10)
+        self.assertEqual(self.calls[-2:], [("dashboard", "create"), ("dashboard", "update")])
         ids = json.load(open(self.tmp))
         self.assertEqual(set(ids), {"kpis", "network", "top_payouts", "last_payouts", "dashboard_id", "dashboard_url"})
 
@@ -55,6 +63,38 @@ class Publish(unittest.TestCase):
         self.calls.clear()
         self.run_main("--dashboard", "none")  # no query key matches -> only the dashboard call
         self.assertEqual(self.calls, [("dashboard", "update")])
+
+    def write_layout(self, layout):
+        with open(self.tmp + ".layout", "w", encoding="utf-8") as f:
+            json.dump(layout, f)
+
+    def test_dashboard_update_keeps_text_widgets_and_positions(self):
+        self.write_layout({"text_widgets": [{"text": "# Vanta Network", "position": {"row": 0, "col": 1, "size_x": 5, "size_y": 6}}],
+                           "visualization_widgets": [{"query": "kpis", "position": {"row": 8, "col": 0, "size_x": 6, "size_y": 8}}]})
+        self.run_main()
+        self.full.clear()
+        self.run_main("--dashboard", "none")
+        args = self.full[0]
+        text = json.loads(args[args.index("--text-widgets") + 1])
+        viz = json.loads(args[args.index("--visualization-widgets") + 1])
+        self.assertEqual(text[0]["text"], "# Vanta Network")
+        self.assertEqual(viz[0]["position"]["row"], 8)
+        self.assertEqual(len(viz), 4)  # queries missing from the layout are appended below, never dropped
+        self.assertTrue(all(w["position"]["row"] >= 16 for w in viz[1:]))
+
+    def test_pull_dashboard_saves_live_layout(self):
+        self.write_layout({"text_widgets": [], "visualization_widgets": []})
+        self.run_main()
+        ids = json.load(open(self.tmp))
+        self.live = {"text_widgets": [{"widget_id": 1, "text": "# Edited on dune.com", "position": {"row": 0, "col": 0, "size_x": 6, "size_y": 2}}],
+                     "visualization_widgets": [{"widget_id": 2, "visualization_id": ids["network"]["viz_id"],
+                                                "position": {"row": 2, "col": 0, "size_x": 6, "size_y": 8}}]}
+        self.calls.clear()
+        self.run_main("--pull-dashboard", "none")
+        self.assertEqual(self.calls, [("dashboard", "get")])
+        saved = json.load(open(self.tmp + ".layout", encoding="utf-8"))
+        self.assertEqual(saved["text_widgets"][0]["text"], "# Edited on dune.com")
+        self.assertEqual(saved["visualization_widgets"], [{"query": "network", "position": self.live["visualization_widgets"][0]["position"]}])
 
     def test_get_id(self):
         self.assertEqual(p.get_id({"query_id": 5}, "query_id", "id"), 5)

@@ -46,8 +46,10 @@ Public dashboard: https://dune.com/blockchain_explorators/vanta-trading-payouts-
 - `dune/*.sql` holds the saved queries, one file per query: `network.sql` (total traders + 30-day volume, from `vanta_network_snapshot`), `kpis.sql` (payout count, subaccounts paid, total/avg/median/largest/last-30-days in USD, plus the reserve in SN8 and USDC), `top_payouts.sql`, `last_payouts.sql`.
 - `dune/publish.py` publishes them with the `dune` CLI: it creates each query, a table viz per query, and the dashboard only if they are missing. Otherwise it runs `dune query update` with the SQL. IDs are kept in `dune/ids.json` (kpis 9168090, network 9168488, top_payouts 9168092, last_payouts 9168094; viz 13221006/13221476/13221008/13221011). Don't delete it, or reruns create duplicates.
   - `python3 dune/publish.py --dry-run` prints the planned calls (0 API calls).
-  - `python3 dune/publish.py kpis` updates one query (1 call). With no args it updates all 4 (4 calls). Creating from scratch is 9 calls.
-  - `--viz` also pushes each table's column options (+1 call per query). `--dashboard` re-sends the intro text and all widgets, because Dune replaces ALL widgets on update (+1 call). Example: `publish.py --dashboard none` makes only the dashboard call.
+  - `python3 dune/publish.py kpis` updates one query (1 call). With no args it updates all 4 (4 calls). Creating from scratch is 10 calls (the dashboard is created, then one update places the widgets, since `create` can't set positions).
+  - `--viz` also pushes each table's column options (+1 call per query). `--dashboard` re-sends **every** widget from `dune/dashboard.json`, because Dune replaces ALL widgets on update (+1 call). Example: `publish.py --dashboard none` makes only the dashboard call.
+  - **`dune/dashboard.json` is the dashboard layout's source of truth:** all text widgets (the Vanta Network logo and profile blocks, the intro) and each visualization's position and size, keyed by query. Edit it for layout changes. Queries missing from it are appended at the bottom, never dropped.
+  - **Edited the dashboard on dune.com?** Run `publish.py --pull-dashboard none` (1 call) first. It saves the live layout into `dashboard.json`; commit that before any `--dashboard` update, or the manual edits are overwritten. It refuses to save if the dashboard has a visualization that isn't in `ids.json`.
   - Calls are spaced `GAP` = 10 s apart.
 - The median is exact (sorted array), not `approx_percentile`.
 - **Display formatting lives in the SQL** (`round(...)`, volume in USD bn): the CLI has no documented number format for table columns. Every query column must be listed in the viz options in `publish.py` (`cols(..., hidden=(...))`); unlisted columns show with their raw names.
@@ -75,7 +77,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 
 ## Files in this folder
 - `sync_dune.py` — the sync script (only code that matters).
-- `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`. `dune/howtodune.md` is Dune's "Writing Efficient Queries" guide (docs.dune.com): use partition filters (`block_date`, `blockchain`) on big tables such as `tokens.transfers`, as `kpis.sql` does.
+- `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`, `dashboard.json` (layout and text widgets). `dune/howtodune.md` is Dune's "Writing Efficient Queries" guide (docs.dune.com): use partition filters (`block_date`, `blockchain`) on big tables such as `tokens.transfers`, as `kpis.sql` does.
 - `test_publish.py` — offline tests for `dune/publish.py`.
 - `docs/validator_api.md` — Vanta validator REST API field notes (probed 2026-11-21): endpoints, errors, sizes, freshness, matches with Vanta's metrics page.
 - `test_sync_dune.py` — offline unit tests.
