@@ -3,5 +3,6 @@
 --   on vantanetwork.io/metrics.
 -- volume_30d_usd: sum of |order USD notional| over the 30 days ending at volume_window_end (/miner-positions?tier=0).
 --   This key's data lags ~24 h, so the window ends ~1 day before the sync. Vanta's own figure uses fresher data.
-SELECT total_traders, volume_30d_usd, volume_window_start, volume_window_end, data_lag_hours, synced_at
+SELECT total_traders, round(volume_30d_usd / 1e9, 2) AS volume_30d_usd_bn, round(volume_30d_usd) AS volume_30d_usd,
+       volume_window_start, volume_window_end, data_lag_hours, synced_at
 FROM dune.blockchain_explorators.vanta_network_snapshot
