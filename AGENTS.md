@@ -16,7 +16,7 @@ export DUNE_API_KEY=...       # Dune API key (sent as X-DUNE-API-KEY)
 python3 sync_dune.py          # incremental burns + full refresh of other tables
 python3 sync_dune.py --full   # ignore the local burns cache and backfill everything
 ```
-Optional env: `DUNE_NAMESPACE` (default `blockchain_explorators`), `DUNE_PRIVATE` (default `0`).
+Optional env: `DUNE_NAMESPACE` (default `blockchain_explorators`), `DUNE_PRIVATE` (default `0`). Both are read after `.env` is loaded, so `.env` overrides the shell.
 Dependency: `requests` (Python 3).
 Tests (offline, mocked, <1 s): `python3 -m unittest -v test_sync_dune test_publish`. They cover unit conversion, the payout and outflow filters, verify.json retries, reserve sums, rate-limit spacing and 429 retries, the empty-data safety check, and the validator table (trader count, 30-day volume window, skip on missing key / API failure / empty or stale data). Exit codes: 0 ok, 1 sync failed, 2 missing env var.
 
@@ -81,6 +81,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`, `dashboard.json` (layout and text widgets). `dune/howtodune.md` is Dune's "Writing Efficient Queries" guide (docs.dune.com): use partition filters (`block_date`, `blockchain`) on big tables such as `tokens.transfers`, as `kpis.sql` does.
 - `test_publish.py` — offline tests for `dune/publish.py`.
 - `docs/validator_api.md` — Vanta validator REST API field notes (probed 2026-11-21): endpoints, errors, sizes, freshness, matches with Vanta's metrics page.
+- `docs/append-snapshot-history.md` — not started: append daily network and reserve history; keep full replace for the ledgers.
 - `test_sync_dune.py` — offline unit tests.
 - `.env` — API keys: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, and `VALIDATOR_API_KEY` for the validator data step (never commit or print).
 - `sync.log` — run log (appends each run).
@@ -90,10 +91,9 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `CLAUDE.md` — Claude Code instructions (imports this file).
 - Related planning docs (validator REST API, broader Dune plan) live in `/Users/genkisudo/Documents/vanta/docs/`.
 
-## Next step: Validator data
-Add Vanta network metrics from the **Vanta validator REST API**, using the user's validator API key. These are the same kinds of figures Payout Junction shows next to payouts (payoutjunction.com/firms/vanta-trading). Not started yet.
+## Validator data
 
-**Probe results (2026-11-21):** see `docs/validator_api.md`. **MVP built (2026-11-21):** `fetch_network_snapshot()` → `vanta_network_snapshot` (total traders + 30-day volume). First live fetch: 5,729 traders, $2.46B (2026-10-21 → 2026-11-20); Vanta's page showed 5,704 and $2.33B (its window and timing differ). Merged to `main` (PR #5), synced and on the dashboard (widget "Network: traders & 30-day volume", query 9168488). Safeguards: skipped if the key is missing, the API fails, the data is empty, or the newest order is older than `MAX_VALIDATOR_LAG_H` (72 h); malformed orders are ignored. Pass rate and elimination reasons are on hold.
+The MVP is live. `fetch_network_snapshot()` writes `vanta_network_snapshot` (total traders + 30-day volume). First live fetch: 5,729 traders, $2.46B (2026-10-21 → 2026-11-20); Vanta's page showed 5,704 and $2.33B (its window and timing differ). Merged to `main` (PR #5), synced and on the dashboard (widget "Network: traders & 30-day volume", query 9168488). Probe notes: `docs/validator_api.md`. The daily workflow passes `VALIDATOR_API_KEY` into the sync step. Safeguards: skipped if the key is missing, the API fails, the data is empty, or the newest order is older than `MAX_VALIDATOR_LAG_H` (72 h); malformed orders are ignored. A skip leaves the Dune table untouched and the run exits 0. On GitHub Actions it also appends a job summary (`GITHUB_STEP_SUMMARY`) so the green run still shows the skip. Pass rate and elimination reasons are not built yet.
 
 **Source.** `https://validator.mainnet.vantatrading.io`, header `Authorization: Bearer <key>`. Reference: `/Users/genkisudo/Documents/vanta/docs/learn_validator_api.md` (endpoints, auth, tiers) and `dune_plan.md` (table plan). The key is **tier 0**, so position data has a **24 h delay**. Aggregates are unaffected.
 
@@ -112,14 +112,15 @@ Add Vanta network metrics from the **Vanta validator REST API**, using the user'
 - Payout Junction counts an account promoted to Pro as a pass of the evaluation it came from, and leaves out direct-Pro and Instant Funded accounts. Match these rules or label the difference.
 
 **Plan (keep it simple, same pattern as the existing fetchers).**
-1. ~~Add `VALIDATOR_API_KEY` to `.env` and as a GitHub Actions secret~~ (both done 2026-11-21). The workflow doesn't pass it to the sync yet: add `VALIDATOR_API_KEY: ${{ secrets.VALIDATOR_API_KEY }}` to the sync step's `env` along with the fetchers.
-   - **Resume here:** step 2, probing the validator API. Optional: `VALIDATOR_URL` (default above).
-2. Probe and save sample responses to `scratch/` first, then write the fetchers from the real fields (learn_validator_api.md has field notes, but code wins over docs).
-3. Write `fetch_validator_*()` → new tables, e.g. `vanta_validator_snapshot` (1 row of today's aggregates) and `vanta_evaluations` (1 row per account: size, status, start/end time, end reason). The per-account rows give 7/30/90-day windows without needing daily history.
+1. ~~Add `VALIDATOR_API_KEY` to `.env`, as a GitHub Actions secret, and to the sync step's `env`~~ (done 2026-11-21). The workflow passes `VALIDATOR_API_KEY: ${{ secrets.VALIDATOR_API_KEY }}`.
+2. ~~Probe the API and ship the MVP snapshot (`vanta_network_snapshot`: total traders + 30-day volume)~~ (done 2026-11-21). Optional override: `VALIDATOR_URL`.
+3. Probe the pass-rate endpoints and save sample responses to `scratch/` first (field notes can be wrong; the responses win). Then write `fetch_validator_*()` → new tables, e.g. `vanta_validator_snapshot` (1 row of today's aggregates) and `vanta_evaluations` (1 row per account: size, status, start/end time, end reason). The per-account rows give 7/30/90-day windows without needing daily history.
 4. Write `dune/pass_rate.sql` etc., then `publish.py <key>` and `publish.py --dashboard none` (be gentle with Dune: about 10 calls a session).
 5. Cross-check against Payout Junction, as was done for payouts.
 
-**Rules.** Publish **aggregates only**: no per-trader positions or P&L, per Vanta's terms (`dune_plan.md`). Account-level status rows are okay only if they hold no positions. Keep the same safety check: abort before clearing Dune tables if a validator fetch comes back empty. **If the validator API fails, skip only the validator tables** (decided 2026-11-21). Log a warning, leave those Dune tables untouched (keep the last good data, never clear them), and keep updating payouts, reserve and the SN8 tables as normal. The run exits 0. Taostats or `verify.json` failures still fail the whole run, as before.
+**Resume here:** step 3, pass rate and evaluation tables.
+
+**Rules.** Publish **aggregates only**: no per-trader positions or P&L, per Vanta's terms (`dune_plan.md`). Account-level status rows are okay only if they hold no positions. **If the validator API fails, returns nothing usable, or is stale, skip only the validator tables** (decided 2026-11-21). Log a warning, append a GitHub Actions job summary when `GITHUB_STEP_SUMMARY` is set, leave those Dune tables untouched (keep the last good data, never clear them), and keep updating payouts, reserve and the SN8 tables as normal. The run exits 0. An empty pool history, burns list, payout ledger, outflow list, or a zero reserve alpha balance still aborts before any Dune clear, as before.
 
 ## Planned: dbt + Prefect (not started)
 The project will probably move to **dbt** (modelling) and **Prefect** (orchestration). Nothing is set up yet; this is the target shape so new code doesn't fight it.

@@ -12,8 +12,10 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.vanta_reserve_outflows     SN8 alpha transfers out of the reserve wallet since PAYOUTS_SINCE, internal wallets
                                   excluded. Treasury movements, NOT trader payouts (those are mostly USDC on Base).
   <ns>.vanta_reserve_snapshot     1 row: current reserve balance (alpha, TAO, USD)
-  <ns>.vanta_network_snapshot     1 row: total traders + 30-day trading volume (Vanta validator API; skipped if it fails)
-Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env).
+  <ns>.vanta_network_snapshot     1 row: total traders + 30-day trading volume (Vanta validator API; skipped if it fails,
+                                  last good data kept, exit 0; a GitHub Actions job summary notes the skip)
+Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
+including DUNE_NAMESPACE and DUNE_PRIVATE).
 """
 import calendar, json, logging, os, sys, time
 from decimal import Decimal
@@ -46,6 +48,13 @@ DAY_MS = 86_400_000
 MAX_VALIDATOR_LAG_H = 72  # tier-0 positions lag ~24 h; older than this means the validator data is stale: skip
 
 
+def read_dune_target():
+    """DUNE_NAMESPACE and DUNE_PRIVATE. Call after load_dotenv() so .env overrides the shell."""
+    global NS, PRIVATE
+    NS = os.environ.get("DUNE_NAMESPACE", "blockchain_explorators")
+    PRIVATE = os.environ.get("DUNE_PRIVATE", "0") == "1"  # private uploads need a paid Dune plan (402 on this account)
+
+
 def load_dotenv():
     f = os.path.join(HERE, ".env")
     if os.path.exists(f):
@@ -54,9 +63,10 @@ def load_dotenv():
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
                 os.environ[k.strip()] = v.strip().strip('"').strip("'")  # .env wins over stale shell vars
+    read_dune_target()
 
-NS = os.environ.get("DUNE_NAMESPACE", "blockchain_explorators")
-PRIVATE = os.environ.get("DUNE_PRIVATE", "0") == "1"  # private uploads need a paid Dune plan (402 on this account)
+
+read_dune_target()
 
 log = logging.getLogger("sn8sync")
 _last_call = [0.0]
@@ -272,21 +282,40 @@ def network_snapshot(collateral, positions, now_ms):
              "volume_window_end": iso(end), "data_lag_hours": round((now_ms - end) / 3.6e6, 1), "synced_at": iso(now_ms)}]
 
 
+def write_step_summary(reason):
+    """Append a note to the GitHub Actions step summary. No-op locally, and a write error must not fail the run."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    text = ("### Validator table skipped\n\n"
+            "`vanta_network_snapshot` was not updated. The last good rows on Dune were left in place.\n\n"
+            f"Reason: {reason}\n")
+    try:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(text)
+    except OSError as e:
+        log.warning("could not write GitHub step summary: %s", e)
+
+
 def fetch_network_snapshot():
     """None if the validator API is unavailable or returns nothing usable, so the caller skips only this table."""
     if not os.environ.get("VALIDATOR_API_KEY"):
         log.warning("VALIDATOR_API_KEY not set: skipping vanta_network_snapshot")
+        write_step_summary("VALIDATOR_API_KEY is not set")
         return None
     try:
         rows = network_snapshot(validator("/collateral/"), validator("/miner-positions", {"tier": 0}), time.time() * 1000)
     except Exception as e:
         log.warning("validator API failed, skipping vanta_network_snapshot (last good data kept): %s", e)
+        write_step_summary(f"validator API failed: {e}")
         return None
     if not rows[0]["total_traders"] or not rows[0]["volume_30d_usd"]:
         log.warning("validator API returned empty data, skipping vanta_network_snapshot: %s", rows[0])
+        write_step_summary("validator API returned empty data")
         return None
     if rows[0]["data_lag_hours"] > MAX_VALIDATOR_LAG_H:
         log.warning("validator data is stale (%.0f h old), skipping vanta_network_snapshot", rows[0]["data_lag_hours"])
+        write_step_summary(f"validator data is stale ({rows[0]['data_lag_hours']:.0f} h old)")
         return None
     return rows
 
