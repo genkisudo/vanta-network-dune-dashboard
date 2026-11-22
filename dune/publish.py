@@ -45,6 +45,10 @@ QUERIES = [  # (key, query name, viz name, viz options)
         ("total_traders", "Total traders (incl. eliminated)"), ("volume_30d_usd_bn", "30-day volume (USD bn)"),
         ("volume_window_start", "Volume from (UTC)"), ("volume_window_end", "Volume to (UTC)"),
         ("synced_at", "Synced (UTC)"), hidden=("volume_30d_usd", "data_lag_hours"))),
+    ("buyback", "Vanta buyback wallet: received + deployed", "Buyback wallet", cols(
+        ("received_usd", "Lifetime assets received (USD)"), ("deployed_alpha", "Alpha deployed"),
+        ("received_alpha", "Alpha received"), ("buys", "Buys"), ("bought_usd", "Bought (USD)"),
+        ("last_event", "Last event (UTC)"))),
     ("top_payouts", "Vanta top 10 payouts", "Top 10 largest payouts", PAYOUT_COLS),
     ("last_payouts", "Vanta last 10 payouts", "Last 10 payouts", PAYOUT_COLS),
 ]
@@ -60,6 +64,10 @@ def counter(col, label, prefix=""):
 TILES = [  # (key in ids.json, query key it reads, viz name, counter options); reuse the queries above, no new SQL
     ("tile_total_paid", "kpis", "Total paid", counter("total_usd", "Total paid (on-chain, since 2026-06-01)", "$")),
     ("tile_reserve", "kpis", "On-chain reserve", counter("reserve_usd", "On-chain reserve (SN8 + USDC)", "$")),
+    ("tile_buyback_received", "buyback", "Lifetime assets received",
+     counter("received_usd", "Lifetime assets received (alpha at settle price)", "$")),
+    ("tile_buyback_deployed", "buyback", "Alpha deployed",
+     dict(counter("deployed_alpha", "Alpha deployed (no longer in buyback wallet)"), stringDecimal=2, stringSuffix=" α")),
     ("tile_traders", "network", "Total traders", counter("total_traders", "Total traders (incl. eliminated)")),
 ]
 
