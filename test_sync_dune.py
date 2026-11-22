@@ -1,4 +1,6 @@
 """Offline tests for sync_dune.py (no network, no real sleeps). Run: python3 -m unittest -v test_sync_dune"""
+import os
+import tempfile
 import unittest
 from unittest import mock
 
@@ -215,6 +217,43 @@ class SafetyCheck(unittest.TestCase):
             self.assertEqual(s.main(), 1)
         d.assert_not_called()
 
+    def test_skipped_network_exits_0_and_skips_that_table(self):
+        rows = [{"ts": "t", "block_number": 1}]
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "fetch_snapshot", return_value=rows), \
+                mock.patch.object(s, "fetch_pool_history", return_value=rows), \
+                mock.patch.object(s, "fetch_burns", return_value=rows), \
+                mock.patch.object(s, "fetch_vanta_payouts", return_value=[{"amount_usd": 1.0, "ts": "t"}]), \
+                mock.patch.object(s, "fetch_outflows", return_value=rows), \
+                mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
+                mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
+            self.assertEqual(s.main(), 0)
+        self.assertEqual(rep.call_count, 6)
+        self.assertNotIn("vanta_network_snapshot", [c.args[0] for c in rep.call_args_list])
+
+
+class DuneTarget(unittest.TestCase):
+    def tearDown(self):
+        s.read_dune_target()
+
+    def test_dotenv_overrides_shell(self):
+        body = 'DUNE_NAMESPACE="other_ns"\nDUNE_PRIVATE=1\n'
+        with mock.patch.dict(s.os.environ, {"DUNE_NAMESPACE": "from_shell", "DUNE_PRIVATE": "0"}), \
+                mock.patch.object(s.os.path, "exists", return_value=True), \
+                mock.patch("builtins.open", mock.mock_open(read_data=body)):
+            s.load_dotenv()
+            self.assertEqual(s.NS, "other_ns")
+            self.assertIs(s.PRIVATE, True)
+
+    def test_no_file_rereads_shell(self):
+        with mock.patch.dict(s.os.environ, {"DUNE_NAMESPACE": "shell_ns", "DUNE_PRIVATE": "0"}), \
+                mock.patch.object(s.os.path, "exists", return_value=False):
+            s.load_dotenv()
+            self.assertEqual(s.NS, "shell_ns")
+            self.assertIs(s.PRIVATE, False)
+
 
 DAY = s.DAY_MS
 
@@ -225,6 +264,18 @@ def order(uuid, t, value):
 
 class Network(unittest.TestCase):
     END = 100 * DAY
+
+    def summary(self, env, fetch):
+        fd, path = tempfile.mkstemp()
+        os.close(fd)
+        try:
+            env = dict(env, GITHUB_STEP_SUMMARY=path)
+            with mock.patch.dict(s.os.environ, env, clear=True):
+                fetch()
+            with open(path, encoding="utf-8") as f:
+                return f.read()
+        finally:
+            os.remove(path)
 
     def positions(self):
         return {"5A_1": {"positions": [{"orders": [order("a", self.END, 100.0), order("b", self.END - 29 * DAY, -50.0)]}]},
@@ -246,24 +297,52 @@ class Network(unittest.TestCase):
 
     def test_stale_data_skips(self):
         stale = {"5A_1": {"positions": [{"orders": [order("a", 1, 10.0)]}]}}
-        with mock.patch.dict(s.os.environ, {"VALIDATOR_API_KEY": "k"}), \
-                mock.patch.object(s, "validator", side_effect=[{"data": {"5A_1": []}}, stale]):
-            self.assertIsNone(s.fetch_network_snapshot())
+        def fetch():
+            with mock.patch.object(s, "validator", side_effect=[{"data": {"5A_1": []}}, stale]):
+                self.assertIsNone(s.fetch_network_snapshot())
+        text = self.summary({"VALIDATOR_API_KEY": "k"}, fetch)
+        self.assertIn("validator data is stale", text)
 
     def test_no_key_skips(self):
+        def fetch():
+            with mock.patch.object(s, "validator") as v:
+                self.assertIsNone(s.fetch_network_snapshot())
+            v.assert_not_called()
+        text = self.summary({}, fetch)
+        self.assertIn("VALIDATOR_API_KEY is not set", text)
+        self.assertIn("vanta_network_snapshot", text)
+
+    def test_api_failure_skips(self):
+        def fetch():
+            with mock.patch.object(s, "validator", side_effect=RuntimeError("503")):
+                self.assertIsNone(s.fetch_network_snapshot())
+        text = self.summary({"VALIDATOR_API_KEY": "k"}, fetch)
+        self.assertIn("validator API failed: 503", text)
+
+    def test_empty_data_skips(self):
+        def fetch():
+            with mock.patch.object(s, "validator", side_effect=[{"data": {}}, {}]):
+                self.assertIsNone(s.fetch_network_snapshot())
+        text = self.summary({"VALIDATOR_API_KEY": "k"}, fetch)
+        self.assertIn("validator API returned empty data", text)
+
+    def test_summary_missing_or_unwritable_does_not_fail(self):
         with mock.patch.dict(s.os.environ, {}, clear=True), mock.patch.object(s, "validator") as v:
             self.assertIsNone(s.fetch_network_snapshot())
         v.assert_not_called()
-
-    def test_api_failure_skips(self):
-        with mock.patch.dict(s.os.environ, {"VALIDATOR_API_KEY": "k"}), \
-                mock.patch.object(s, "validator", side_effect=RuntimeError("503")):
+        with mock.patch.dict(s.os.environ, {"GITHUB_STEP_SUMMARY": os.path.join(tempfile.gettempdir(), "no-such-dir", "summary.md")}, clear=True), \
+                mock.patch.object(s, "validator") as v:
             self.assertIsNone(s.fetch_network_snapshot())
+        v.assert_not_called()
 
-    def test_empty_data_skips(self):
-        with mock.patch.dict(s.os.environ, {"VALIDATOR_API_KEY": "k"}), \
-                mock.patch.object(s, "validator", side_effect=[{"data": {}}, {}]):
-            self.assertIsNone(s.fetch_network_snapshot())
+    def test_good_fetch_writes_no_summary(self):
+        now = int(s.time.time() * 1000)
+        coll = {"data": {"5A_1": []}}
+        pos = {"5A_1": {"positions": [{"orders": [order("a", now, 10.0)]}]}}
+        def fetch():
+            with mock.patch.object(s, "validator", side_effect=[coll, pos]):
+                self.assertEqual(s.fetch_network_snapshot()[0]["total_traders"], 1)
+        self.assertEqual(self.summary({"VALIDATOR_API_KEY": "k"}, fetch), "")
 
     def test_validator_retries_5xx_not_4xx(self):
         with mock.patch.dict(s.os.environ, {"VALIDATOR_API_KEY": "k"}), mock.patch.object(s.time, "sleep"):

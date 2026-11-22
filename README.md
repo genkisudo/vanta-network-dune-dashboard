@@ -60,7 +60,7 @@ python3 dune/publish.py --dry-run   # preview dashboard query updates (no API ca
 - **Total traders**: entity trader accounts, eliminated ones included. This is the same definition as "Traders Over Time" on [vantanetwork.io/metrics](https://www.vantanetwork.io/metrics).
 - **30-day trading volume** in USD. Our key is tier 0, which delays position data by 24 h, so the window ends about a day before each sync.
 
-Only aggregates are published, never per-trader positions or P&L. If the validator API fails, the sync skips only this table, keeping its last good data, and still updates everything else. Pass rate and elimination reasons are on hold: Payout Junction's exact rules need data our tier-0 key can't see. API notes: [docs/validator_api.md](docs/validator_api.md).
+Only aggregates are published, never per-trader positions or P&L. If the validator API fails, the sync skips only this table, keeping its last good data, and still updates everything else. The run stays green. On GitHub Actions the job summary says the table was skipped. Pass rate and elimination reasons are on hold: Payout Junction's exact rules need data our tier-0 key can't see. API notes: [docs/validator_api.md](docs/validator_api.md).
 
 ## Target architecture on GCP (proposal)
 
@@ -108,7 +108,7 @@ flowchart LR
 
 ## Next steps (small changes, high impact)
 
-1. **Keep daily history instead of overwriting.** Append each day's `vanta_network_snapshot` and `vanta_reserve_snapshot` row to a `*_history` table instead of replacing it. This gives "traders over time", "volume over time" and "reserve over time" charts. The API can't return past snapshots, so every day we wait is history lost. It's about 20 lines and one Dune table each.
-2. **Make skipped or failed data visible.** Today, when the validator step is skipped, the run still exits 0 and nobody notices. Have the run write a GitHub Actions job summary or warning when anything is skipped, and turn on failure email for the workflow. Also show "data as of" times on the dashboard, from `synced_at` and `volume_window_end`, so stale numbers are obvious.
-3. **Use counters and charts instead of tables.** Show the headline KPIs (total paid, reserve, traders, 30-day volume) as Dune counter widgets, and add a monthly payouts bar chart from `vanta_payouts`. The dashboard is easier to read at a glance, and it's a few `publish.py` calls with no new data.
+1. **Keep daily history instead of overwriting.** Append each day's `vanta_network_snapshot` and `vanta_reserve_snapshot` row to a `*_history` table instead of replacing it. This gives "traders over time", "volume over time" and "reserve over time" charts. The API can't return past snapshots, so every day we wait is history lost. Design, including why the ledgers stay a full replace: [docs/append-snapshot-history.md](docs/append-snapshot-history.md). Not started.
+2. **Make skipped data easier to notice.** A skipped validator table already exits 0 and writes a GitHub Actions job summary. Still open: failure email for the workflow, and "data as of" times on the dashboard from `synced_at` and `volume_window_end`, so stale numbers are obvious.
+3. **Add a monthly payouts bar chart.** The headline counters (total paid, reserve, traders) are already on the dashboard (PR #10). A monthly bar chart from `vanta_payouts` is still open. It's a few `publish.py` calls with no new data.
 4. **Pin dependencies.** Add `requirements.txt` with pinned `requests`, and later dbt and Prefect, and use it in `sync.yml`. That keeps the daily job reproducible and prepares the dbt + Prefect move.
