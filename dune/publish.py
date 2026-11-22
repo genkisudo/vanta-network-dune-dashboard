@@ -26,9 +26,12 @@ INTRO = ("# Vanta Trading payouts & on-chain reserve\n"
          "trading volume) come from the Vanta validator API, with a ~24 h data delay on volume. Synced daily by sync_dune.py.")
 
 
-def cols(*names):
-    return {"itemsPerPage": 25, "columns": [{"name": n, "title": t, "type": "normal", "alignContent": "left",
-                                             "isHidden": False} for n, t in names]}
+def cols(*names, hidden=()):
+    """Table options. Every query column must be listed: unlisted ones show with their raw names.
+    `hidden` columns stay in the query result but aren't displayed."""
+    return {"itemsPerPage": 25, "columns": [
+        {"name": n, "title": t, "type": "normal", "alignContent": "left", "isHidden": False} for n, t in names] + [
+        {"name": n, "title": n, "type": "normal", "alignContent": "left", "isHidden": True} for n in hidden]}
 
 
 PAYOUT_COLS = cols(("ts", "Paid (UTC)"), ("amount_usd", "USD"), ("network", "Network"), ("asset", "Asset"),
@@ -37,12 +40,13 @@ QUERIES = [  # (key, query name, viz name, viz options)
     ("kpis", "Vanta payouts KPIs + reserve", "Payout KPIs & reserve", cols(
         ("payouts", "Payouts"), ("subaccounts_paid", "Subaccounts paid"), ("total_usd", "Total paid (USD)"),
         ("avg_usd", "Average (USD)"), ("median_usd", "Median (USD)"), ("largest_usd", "Largest (USD)"),
-        ("last_30d_usd", "Last 30 days (USD)"), ("reserve_usd", "Reserve (USD)"), ("reserve_sn8_alpha", "Reserve SN8 α"),
-        ("reserve_usdc", "Reserve USDC"), ("reserve_as_of", "Reserve as of"))),
+        ("last_30d_usd", "Last 30 days (USD)"), ("last_payout", "Last payout (UTC)"), ("reserve_usd", "Reserve (USD)"),
+        ("reserve_sn8_alpha", "Reserve SN8 α"), ("reserve_usdc", "Reserve USDC"), ("reserve_as_of", "Reserve as of (UTC)"),
+        hidden=("first_payout", "reserve_sn8_usd", "alpha_price_tao", "tao_usd"))),
     ("network", "Vanta network: traders + 30-day volume", "Network: traders & 30-day volume", cols(
-        ("total_traders", "Total traders (incl. eliminated)"), ("volume_30d_usd", "30-day volume (USD)"),
+        ("total_traders", "Total traders (incl. eliminated)"), ("volume_30d_usd_bn", "30-day volume (USD bn)"),
         ("volume_window_start", "Volume from (UTC)"), ("volume_window_end", "Volume to (UTC)"),
-        ("synced_at", "Synced (UTC)"))),
+        ("synced_at", "Synced (UTC)"), hidden=("volume_30d_usd", "data_lag_hours"))),
     ("top_payouts", "Vanta top 10 payouts", "Top 10 largest payouts", PAYOUT_COLS),
     ("last_payouts", "Vanta last 10 payouts", "Last 10 payouts", PAYOUT_COLS),
 ]

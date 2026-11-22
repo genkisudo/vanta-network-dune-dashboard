@@ -12,7 +12,7 @@ flowchart LR
   V[vantatrading.io/verify.json<br/>official payout ledger] --> S
   T[Taostats API<br/>SN8 pool, burns, reserve] --> S
   VA[Vanta validator API<br/>traders, 30-day volume] --> S
-  S[sync_dune.py<br/>GitHub Actions, daily 06:00 UTC] -->|full replace| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
+  S[sync_dune.py<br/>GitHub Actions, daily 06:17 UTC] -->|full replace| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
   B[(Dune native Base data<br/>USDC payout wallet)] --> Q
   D --> Q[dune/*.sql saved queries]
   Q --> DB[Dune dashboard]
