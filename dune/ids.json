@@ -16,5 +16,14 @@
   "network": {
     "query_id": 9168488,
     "viz_id": 13221476
+  },
+  "tile_total_paid": {
+    "viz_id": 13223426
+  },
+  "tile_reserve": {
+    "viz_id": 13223427
+  },
+  "tile_traders": {
+    "viz_id": 13223428
   }
 }

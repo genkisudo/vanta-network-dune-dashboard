@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publish the Vanta payouts dashboard to Dune with the `dune` CLI (idempotent).
 
-Usage: python3 dune/publish.py [--dry-run] [--viz] [query_key ...]   (--viz also updates table columns, +1 call per query;
+Usage: python3 dune/publish.py [--dry-run] [--viz] [query_key | tiles ...]   (--viz also updates table columns, +1 call per query;
        --dashboard re-sends all widgets from dashboard.json, +1 call; --pull-dashboard saves the live layout, 1 call)
          (keys limit SQL updates, e.g. kpis)
 
@@ -11,7 +11,7 @@ Usage: python3 dune/publish.py [--dry-run] [--viz] [query_key ...]   (--viz also
 - The dashboard layout (text widgets, widget order and positions) lives in dune/dashboard.json. Dune replaces ALL
   widgets on update, so edit that file, not the Dune UI. If you did edit on dune.com, run --pull-dashboard (1 call)
   first to save the live layout into dashboard.json before any --dashboard update.
-- Every CLI call is an API call against the free plan's rate limit: create-all = 10 calls,
+- Every CLI call is an API call against the free plan's rate limit: create-all = 13 calls (incl. 3 counter tiles),
   later SQL-only updates = 4 calls. Stops at the first error and saves IDs so far.
 Needs DUNE_API_KEY (read from ../.env, which overrides the shell env, like sync_dune.py).
 """
@@ -47,6 +47,20 @@ QUERIES = [  # (key, query name, viz name, viz options)
         ("synced_at", "Synced (UTC)"), hidden=("volume_30d_usd", "data_lag_hours"))),
     ("top_payouts", "Vanta top 10 payouts", "Top 10 largest payouts", PAYOUT_COLS),
     ("last_payouts", "Vanta last 10 payouts", "Last 10 payouts", PAYOUT_COLS),
+]
+
+
+
+def counter(col, label, prefix=""):
+    """Counter (big-number tile) options, in the dune CLI's documented format."""
+    return {"counterColName": col, "rowNumber": 1, "stringDecimal": 0, "stringPrefix": prefix, "stringSuffix": "",
+            "counterLabel": label, "coloredPositiveValues": False, "coloredNegativeValues": False}
+
+
+TILES = [  # (key in ids.json, query key it reads, viz name, counter options); reuse the queries above, no new SQL
+    ("tile_total_paid", "kpis", "Total paid", counter("total_usd", "Total paid (on-chain, since 2026-06-01)", "$")),
+    ("tile_reserve", "kpis", "On-chain reserve", counter("reserve_usd", "On-chain reserve (SN8 + USDC)", "$")),
+    ("tile_traders", "network", "Total traders", counter("total_traders", "Total traders (incl. eliminated)")),
 ]
 
 calls = [0]
@@ -86,7 +100,7 @@ def load_layout():
 def widgets(ids, layout):
     """Text and visualization widgets with positions, for dashboard create/update."""
     placed = {w["query"] for w in layout["visualization_widgets"]}
-    missing = [k for k, *_ in QUERIES if k not in placed]  # new queries go below everything else
+    missing = [k for k in [q[0] for q in QUERIES] + [t[0] for t in TILES] if k not in placed and k in ids]  # new queries go below everything else
     bottom = max([w["position"]["row"] + w["position"]["size_y"]
                   for w in layout["text_widgets"] + layout["visualization_widgets"]] or [0])
     viz = [{"visualization_id": ids[w["query"]]["viz_id"], "position": w["position"]} for w in layout["visualization_widgets"]]
@@ -153,6 +167,21 @@ def main():
                                      "visualization_id", "id")
                 save()
                 print(f"created viz {key} #{q['viz_id']}")
+        for key, qkey, viz_name, opts in TILES:  # big-number tiles on existing queries; `tiles` selects only these
+            if only and key not in only and qkey not in only and "tiles" not in only:
+                continue
+            if not ids.get(qkey, {}).get("query_id"):
+                raise RuntimeError(f"tile {key} needs query {qkey}; publish it first")
+            t = ids.setdefault(key, {})
+            if t.get("viz_id") and "--viz" in sys.argv:
+                dune("viz", "update", str(t["viz_id"]), "--name", viz_name, "--options", json.dumps(opts), dry=dry)
+                print(f"updated tile {key} #{t['viz_id']}")
+            elif not t.get("viz_id"):
+                t["viz_id"] = get_id(dune("viz", "create", "--query-id", str(ids[qkey]["query_id"]), "--name", viz_name,
+                                          "--type", "counter", "--options", json.dumps(opts), dry=dry),
+                                     "visualization_id", "id")
+                save()
+                print(f"created tile {key} #{t['viz_id']}")
         if ids.get("dashboard_id") and "--pull-dashboard" in sys.argv:
             pull_layout(ids, dry)
         if ids.get("dashboard_id") and "--dashboard" in sys.argv:  # replaces ALL widgets: send everything from dashboard.json
