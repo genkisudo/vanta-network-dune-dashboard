@@ -26,6 +26,15 @@
         "size_x": 6,
         "size_y": 2
       }
+    },
+    {
+      "text": "### Where the network numbers come from\n**30-day trading volume** = total USD notional traded on Vanta: the sum of the absolute USD value of every order (opening and closing) in the 30 days to *Volume to (UTC)*. It's turnover, not profit, and not capital. Source: Vanta validator API `/miner-positions` (tier 0, so data is delayed ~24 h and the window ends about a day before the sync). Vanta's metrics page uses a window ending at the time of reading, so its figure can differ by a few % (2026-11-22: Vanta $2.26B vs ours $2.42B).\n\n**Total traders** = every trader subaccount with a collateral record, eliminated included (validator `/collateral/`, same as Vanta's \"Traders Over Time\").",
+      "position": {
+        "row": 12,
+        "col": 2,
+        "size_x": 4,
+        "size_y": 4
+      }
     }
   ],
   "visualization_widgets": [
@@ -57,9 +66,18 @@
       }
     },
     {
-      "query": "tile_buyback_received",
+      "query": "tile_volume",
       "position": {
         "row": 12,
+        "col": 0,
+        "size_x": 2,
+        "size_y": 4
+      }
+    },
+    {
+      "query": "tile_buyback_received",
+      "position": {
+        "row": 16,
         "col": 0,
         "size_x": 2,
         "size_y": 4
@@ -68,7 +86,7 @@
     {
       "query": "tile_buyback_deployed",
       "position": {
-        "row": 12,
+        "row": 16,
         "col": 2,
         "size_x": 2,
         "size_y": 4
@@ -77,7 +95,7 @@
     {
       "query": "tile_buyback_deployed_usd",
       "position": {
-        "row": 12,
+        "row": 16,
         "col": 4,
         "size_x": 2,
         "size_y": 4
@@ -86,7 +104,7 @@
     {
       "query": "kpis",
       "position": {
-        "row": 16,
+        "row": 20,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -95,7 +113,7 @@
     {
       "query": "network",
       "position": {
-        "row": 24,
+        "row": 28,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -104,7 +122,7 @@
     {
       "query": "buyback",
       "position": {
-        "row": 32,
+        "row": 36,
         "col": 0,
         "size_x": 6,
         "size_y": 6
@@ -113,7 +131,7 @@
     {
       "query": "top_payouts",
       "position": {
-        "row": 38,
+        "row": 42,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -122,7 +140,7 @@
     {
       "query": "last_payouts",
       "position": {
-        "row": 46,
+        "row": 50,
         "col": 0,
         "size_x": 6,
         "size_y": 8
