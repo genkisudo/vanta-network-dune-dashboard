@@ -61,7 +61,7 @@
       "position": {
         "row": 12,
         "col": 0,
-        "size_x": 3,
+        "size_x": 2,
         "size_y": 4
       }
     },
@@ -69,8 +69,17 @@
       "query": "tile_buyback_deployed",
       "position": {
         "row": 12,
-        "col": 3,
-        "size_x": 3,
+        "col": 2,
+        "size_x": 2,
+        "size_y": 4
+      }
+    },
+    {
+      "query": "tile_buyback_deployed_usd",
+      "position": {
+        "row": 12,
+        "col": 4,
+        "size_x": 2,
         "size_y": 4
       }
     },
