@@ -50,6 +50,10 @@ QUERIES = [  # (key, query name, viz name, viz options)
         ("deployed_usd", "Deployed (USD at settlement)"),
         ("received_alpha", "Alpha received"), ("buys", "Buys"), ("bought_usd", "Bought (USD)"),
         ("last_event", "Last event (UTC)"))),
+    ("treasury", "Vanta treasury reserve", "Treasury reserve", cols(
+        ("treasury_usd", "Treasury reserve (USD)"), ("total_tao", "Total TAO"), ("sn8_alpha_tao", "SN8 alpha (TAO value)"),
+        ("other_alpha_tao", "Other alpha (TAO value)"), ("free_tao", "Free TAO"), ("tao_usd", "TAO/USD"),
+        ("as_of", "As of (UTC)"))),
     ("top_payouts", "Vanta top 10 payouts", "Top 10 largest payouts", PAYOUT_COLS),
     ("last_payouts", "Vanta last 10 payouts", "Last 10 payouts", PAYOUT_COLS),
 ]
@@ -71,6 +75,8 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
      dict(counter("deployed_alpha", "Alpha deployed (no longer in buyback wallet)"), stringDecimal=2, stringSuffix=" α")),
     ("tile_buyback_deployed_usd", "buyback", "Alpha deployed (USD)",
      counter("deployed_usd", "Alpha deployed, USD at settlement", "$")),
+    ("tile_treasury", "treasury", "Treasury reserve",
+     counter("treasury_usd", "Treasury reserve (wallet 5F6tnxzA…jw8y, TAO + alpha)", "$")),
     ("tile_traders", "network", "Total traders", counter("total_traders", "Total traders (incl. eliminated)")),
     ("tile_volume", "network", "30-day trading volume",
      dict(counter("volume_30d_usd_bn", "30-day trading volume (USD notional, ~24 h delay)", "$"), stringDecimal=2,
@@ -184,7 +190,7 @@ def main():
         for key, qkey, viz_name, opts in TILES:  # big-number tiles on existing queries; `tiles` selects only these
             if only and key not in only and qkey not in only and "tiles" not in only:
                 continue
-            if not ids.get(qkey, {}).get("query_id"):
+            if not dry and not ids.get(qkey, {}).get("query_id"):  # dry run: a new query has id 0
                 raise RuntimeError(f"tile {key} needs query {qkey}; publish it first")
             t = ids.setdefault(key, {})
             if t.get("viz_id") and "--viz" in sys.argv:

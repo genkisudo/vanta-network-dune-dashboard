@@ -10,7 +10,7 @@
       }
     },
     {
-      "text": "# Vanta Network\n***\n### The next-gen, decentralized trading platform built on Bittensor to fund skilled traders. \n\nUp to 100% profit split\nScaled funding up to  $1M \n> **Status:** Private Beta | **Verifiable Smart Contracts**\n\n\n> [Website](https://t.co/1Xbut3uWc8) • [Twitter](https://x.com/VantaTrading) • ",
+      "text": "# Vanta Network\n***\n### The next-gen, decentralized trading platform built on Bittensor to fund skilled traders. \n\nUp to 100% profit split | \nScaled funding up to  $1M \n\n\n> [Website](https://t.co/1Xbut3uWc8) • [Vanta on X](https://x.com/VantaTrading) • \n[Vanta's Founder on X](https://x.com/0xarrash) • ",
       "position": {
         "row": 0,
         "col": 1,
@@ -19,7 +19,7 @@
       }
     },
     {
-      "text": "# Vanta Trading payouts & on-chain reserve\nOn-chain trader payouts since 2026-06-01 from Vanta's public ledger (vantatrading.io/verify.json): USDC on Base and SN8 on Bittensor. Bank payouts are not included. Reserve = SN8 alpha in the reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha x pool price x TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`. Network totals (traders incl. eliminated, 30-day trading volume) come from the Vanta validator API, with a ~24 h data delay on volume. Synced daily by sync_dune.py.",
+      "text": "# Vanta Trading payouts & on-chain reserve\nOn-chain trader payouts since 2026-06-01 from Vanta's public ledger (vantatrading.io/verify.json): USDC on Base and SN8 on Bittensor. Bank payouts are not included. Reserve = SN8 alpha in the reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha x pool price x TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`. Treasury reserve = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets, valued at pool prices x TAO/USD, Taostats); it is separate from the on-chain reserve. Network totals (traders incl. eliminated, 30-day trading volume) come from the Vanta validator API, with a ~24 h data delay on volume. Synced daily by sync_dune.py.",
       "position": {
         "row": 6,
         "col": 0,
@@ -61,15 +61,6 @@
       "position": {
         "row": 12,
         "col": 0,
-        "size_x": 6,
-        "size_y": 4
-      }
-    },
-    {
-      "query": "tile_buyback_received",
-      "position": {
-        "row": 16,
-        "col": 0,
         "size_x": 2,
         "size_y": 4
       }
@@ -77,7 +68,7 @@
     {
       "query": "tile_buyback_deployed",
       "position": {
-        "row": 16,
+        "row": 12,
         "col": 2,
         "size_x": 2,
         "size_y": 4
@@ -86,37 +77,64 @@
     {
       "query": "tile_buyback_deployed_usd",
       "position": {
-        "row": 16,
+        "row": 12,
         "col": 4,
         "size_x": 2,
         "size_y": 4
       }
     },
     {
-      "query": "kpis",
+      "query": "tile_treasury",
+      "position": {
+        "row": 16,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 4
+      }
+    },
+    {
+      "query": "tile_buyback_received",
       "position": {
         "row": 20,
         "col": 0,
         "size_x": 6,
-        "size_y": 8
+        "size_y": 7
+      }
+    },
+    {
+      "query": "kpis",
+      "position": {
+        "row": 27,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 4
       }
     },
     {
       "query": "network",
       "position": {
-        "row": 28,
+        "row": 31,
         "col": 0,
         "size_x": 6,
-        "size_y": 8
+        "size_y": 3
       }
     },
     {
       "query": "buyback",
       "position": {
-        "row": 36,
+        "row": 34,
         "col": 0,
         "size_x": 6,
-        "size_y": 6
+        "size_y": 4
+      }
+    },
+    {
+      "query": "treasury",
+      "position": {
+        "row": 38,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 4
       }
     },
     {
