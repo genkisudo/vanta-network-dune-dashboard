@@ -24,6 +24,7 @@ flowchart LR
 | `vanta_payouts` | On-chain trader payouts in USD since 2026-06-01 (USDC on Base and SN8 on Bittensor) | `verify.json` |
 | `vanta_reserve_snapshot` | Current reserve: SN8 alpha, free TAO, USD value | Taostats `/v1/accounts`, `/v1/price` |
 | `vanta_reserve_outflows` | SN8 alpha transfers out of the reserve, internal wallets excluded (treasury movements, not payouts) | Taostats `/v1/subnets/stake-events` |
+| `treasury_reserve` | Total balance of Vanta wallet `5F6tnxzA…jw8y`: free TAO, SN8 and other alpha in TAO, USD value | Taostats `/v1/accounts`, `/v1/price` |
 | `taostats_sn8_snapshot` | Latest pool state and 24h market stats | Taostats `/v1/subnets/pools*` |
 | `taostats_sn8_pool_history` | Daily pool snapshots | Taostats `/v1/subnets/pools/history` |
 | `taostats_sn8_alpha_burns` | Every SN8 `burn_alpha` call | Taostats `/v1/subnets/burns` |
@@ -41,6 +42,7 @@ There are four sources. **Taostats** is a Bittensor block explorer API: it cover
 | Total paid, payouts, subaccounts paid, average, median, largest, last 30 days, top 10, last 10 | **Vanta payout ledger** | `vantatrading.io/verify.json` → `vanta_payouts` | Public, no key. On-chain payouts only (USDC on Base, SN8 on Bittensor); bank payouts excluded |
 | On-chain reserve: SN8 part (α balance, USD value) | **Taostats API** | `/v1/accounts/{reserve}` (α balance and its TAO value), `/v1/price?asset=tao` (TAO/USD) → `vanta_reserve_snapshot` | (α value in TAO + free TAO) × TAO/USD |
 | On-chain reserve: USDC part | **Dune's own Base data** | `tokens.transfers` in `dune/kpis.sql` | USDC held by the Base payout wallet |
+| Treasury reserve (wallet `5F6tnxzA…jw8y`) | **Taostats API** | `/v1/accounts/{wallet}` (free TAO + alpha on every subnet, valued in TAO), `/v1/price?asset=tao` → `treasury_reserve` | Total TAO × TAO/USD. Separate from the on-chain reserve above |
 | Buyback: lifetime assets received, alpha deployed (α and USD) | **Taostats API** | `/v1/subnets/stake-events` (buyback wallet) → `vanta_buyback_events` | USD valued when each event settled |
 | SN8 market data: pool price, market cap, liquidity, burns, reserve outflows | **Taostats API** | `/v1/subnets/pools*`, `/burns`, `/stake-events` → `taostats_sn8_*`, `vanta_reserve_outflows` | Uploaded for analysis |
 | Total traders | **Vanta validator API** | `/collateral/` → `vanta_network_snapshot` | Trader subaccounts with collateral, eliminated included |

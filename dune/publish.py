@@ -190,7 +190,7 @@ def main():
         for key, qkey, viz_name, opts in TILES:  # big-number tiles on existing queries; `tiles` selects only these
             if only and key not in only and qkey not in only and "tiles" not in only:
                 continue
-            if not ids.get(qkey, {}).get("query_id"):
+            if not dry and not ids.get(qkey, {}).get("query_id"):  # dry run: a new query has id 0
                 raise RuntimeError(f"tile {key} needs query {qkey}; publish it first")
             t = ids.setdefault(key, {})
             if t.get("viz_id") and "--viz" in sys.argv:

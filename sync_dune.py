@@ -12,6 +12,8 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.vanta_reserve_outflows     SN8 alpha transfers out of the reserve wallet since PAYOUTS_SINCE, internal wallets
                                   excluded. Treasury movements, NOT trader payouts (those are mostly USDC on Base).
   <ns>.vanta_reserve_snapshot     1 row: current reserve balance (alpha, TAO, USD)
+  <ns>.vanta_buyback_events       every SN8 stake event of the buyback wallet (buy, transfer_in/out, sell)
+  <ns>.treasury_reserve           1 row: total balance of the TREASURY wallet (free TAO + alpha on all subnets, TAO, USD)
   <ns>.vanta_network_snapshot     1 row: total traders + 30-day trading volume (Vanta validator API; skipped if it fails,
                                   last good data kept, exit 0; a GitHub Actions job summary notes the skip)
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
