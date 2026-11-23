@@ -93,9 +93,18 @@
       }
     },
     {
-      "query": "kpis",
+      "query": "tile_treasury",
       "position": {
         "row": 20,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 4
+      }
+    },
+    {
+      "query": "kpis",
+      "position": {
+        "row": 24,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -104,7 +113,7 @@
     {
       "query": "network",
       "position": {
-        "row": 28,
+        "row": 32,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -113,16 +122,25 @@
     {
       "query": "buyback",
       "position": {
-        "row": 36,
+        "row": 40,
         "col": 0,
         "size_x": 6,
         "size_y": 6
       }
     },
     {
+      "query": "treasury",
+      "position": {
+        "row": 46,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 4
+      }
+    },
+    {
       "query": "top_payouts",
       "position": {
-        "row": 42,
+        "row": 50,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -131,7 +149,7 @@
     {
       "query": "last_payouts",
       "position": {
-        "row": 50,
+        "row": 58,
         "col": 0,
         "size_x": 6,
         "size_y": 8

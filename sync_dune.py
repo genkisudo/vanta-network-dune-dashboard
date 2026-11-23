@@ -33,11 +33,12 @@ OVERLAP_BLOCKS = 600    # re-fetch the last ~2h of burns each run to catch late 
 
 BUYBACK = "5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK"   # Vanta buyback wallet
 RESERVE = "5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn"   # Vanta Trading reserve (pays traders)
+TREASURY = "5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y"  # Vanta wallet: dashboard "Treasury reserve" tile
 INTERNAL = {                                                    # transfers to these are not payouts
     RESERVE,
     BUYBACK,
     "5EjfvkK5NzwDegKAub73rXDrgwUxnEuo26Dsi4mGJ6FV7jc5",  # coldkey that does the SN8 alpha burns
-    "5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y",  # Vanta wallet (large round transfers both ways)
+    TREASURY,  # Vanta wallet (large round transfers both ways)
 }
 # Labelled, still counted as payouts (pending confirmation from the Vanta team, 2026-11-21):
 DISTRIBUTION = "5FX6TJDEeJ2yYfC7uhaVDE6tBo6aAGNhfpHkeCJHFH5oEhk2"  # primary Vanta Trading alpha distribution wallet
@@ -264,6 +265,23 @@ def fetch_reserve():
     }]
 
 
+def fetch_treasury():
+    """1 row: total balance of the TREASURY wallet in TAO and USD (free TAO + alpha on every subnet)."""
+    a = taostats(f"/v1/accounts/{TREASURY}", {})["data"][0]
+    tao_usd = num(taostats("/v1/price", {"asset": "tao"})["data"][0]["price"])
+    alphas = a.get("alpha_balances") or []
+    sn8_tao = sum(rao(b["balance_as_tao"]) for b in alphas if b["netuid"] == NETUID)
+    free = rao(a.get("balance_free")) or 0.0
+    alpha_tao = sum(rao(b["balance_as_tao"]) for b in alphas)  # all subnets
+    total = free + alpha_tao
+    return [{
+        "ts": ts(a["timestamp"]), "block_number": a["block_number"], "wallet": TREASURY,
+        "free_tao": free, "sn8_alpha_tao": sn8_tao, "other_alpha_tao": alpha_tao - sn8_tao, "total_tao": total,
+        "tao_usd": tao_usd, "total_usd": total * tao_usd,
+        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }]
+
+
 def validator(path, params=None):
     base = os.environ.get("VALIDATOR_URL") or VALIDATOR_URL
     for attempt in range(3):  # 2 retries on network errors / 429 / 5xx, 30s apart
@@ -393,6 +411,8 @@ BUYBACK_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extri
                   col("alpha_price_tao", D)]
 RESERVE_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("wallet", V)] + [col(c, D) for c in (
     "alpha_balance", "alpha_value_tao", "alpha_price_tao", "free_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
+TREASURY_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("wallet", V)] + [col(c, D) for c in (
+    "free_tao", "sn8_alpha_tao", "other_alpha_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
 
 
 def main():
@@ -414,6 +434,7 @@ def main():
         outflows = fetch_outflows()
         reserve = fetch_reserve()
         buyback = fetch_buyback()
+        treasury = fetch_treasury()
         network = fetch_network_snapshot()  # validator API: None = skip only this table
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
                  len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
@@ -421,7 +442,7 @@ def main():
         log.info("fetched: snapshot=%d pool_history=%d (%s..%s) burns=%d (%s..%s)", len(snap), len(hist),
                  hist[0]["ts"] if hist else None, hist[-1]["ts"] if hist else None, len(burns),
                  burns[0]["ts"] if burns else None, burns[-1]["ts"] if burns else None)
-        if not hist or not burns or not payouts or not outflows or not reserve[0]["alpha_balance"] or not buyback:
+        if not hist or not burns or not payouts or not outflows or not reserve[0]["alpha_balance"] or not buyback or not treasury[0]["total_tao"]:
             raise RuntimeError("empty dataset from Taostats; refusing to clear Dune tables")
         names = [
             replace_table("taostats_sn8_snapshot", "SN8 Vanta latest pool + 24h market (Taostats). TAO units.", SNAP_SCHEMA, snap),
@@ -431,6 +452,7 @@ def main():
             replace_table("vanta_reserve_outflows", f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events). Treasury movements, not trader payouts.", PAYOUT_SCHEMA, outflows),
             replace_table("vanta_buyback_events", f"SN8 stake events of the Vanta buyback wallet {BUYBACK} (Taostats stake-events): buys, transfers in/out. usd_value at settlement.", BUYBACK_SCHEMA, buyback),
             replace_table("vanta_reserve_snapshot", "Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA, reserve),
+            replace_table("treasury_reserve", f"Total balance of Vanta wallet {TREASURY} in TAO and USD (Taostats): free TAO + alpha on all subnets.", TREASURY_SCHEMA, treasury),
         ]
         if network:
             log.info("fetched: network %s", network[0])

@@ -140,6 +140,19 @@ class Reserve(unittest.TestCase):
         self.assertEqual(r["total_usd"], 12600.0)
 
 
+class Treasury(unittest.TestCase):
+    def test_totals_all_subnets(self):
+        acct = {"data": [{"timestamp": "2026-11-23T12:00:00.000Z", "block_number": 1, "balance_free": "1000000000",
+                          "alpha_balances": [
+                              {"netuid": 8, "balance": "1", "balance_as_tao": "30000000000"},
+                              {"netuid": 8, "balance": "1", "balance_as_tao": "10000000000"},
+                              {"netuid": 2, "balance": "1", "balance_as_tao": "5000000000"}]}]}
+        with mock.patch.object(s, "taostats", side_effect=[acct, {"data": [{"price": "200"}]}]):
+            r = s.fetch_treasury()[0]
+        self.assertEqual((r["free_tao"], r["sn8_alpha_tao"], r["other_alpha_tao"], r["total_tao"]), (1.0, 40.0, 5.0, 46.0))
+        self.assertEqual(r["total_usd"], 9200.0)
+
+
 class Buyback(unittest.TestCase):
     def test_directions(self):
         ev = lambda a, t, x: {"timestamp": "2026-10-01T00:00:00.000Z", "block_number": 1, "extrinsic_id": x, "action": a,
@@ -227,6 +240,7 @@ class SafetyCheck(unittest.TestCase):
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)
@@ -243,10 +257,11 @@ class SafetyCheck(unittest.TestCase):
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
             self.assertEqual(s.main(), 0)
-        self.assertEqual(rep.call_count, 7)
+        self.assertEqual(rep.call_count, 8)
         self.assertNotIn("vanta_network_snapshot", [c.args[0] for c in rep.call_args_list])
 
 
