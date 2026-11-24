@@ -48,5 +48,8 @@
   },
   "tile_total_paid_all": {
     "viz_id": 13235667
+  },
+  "tile_funded": {
+    "viz_id": 13239358
   }
 }
