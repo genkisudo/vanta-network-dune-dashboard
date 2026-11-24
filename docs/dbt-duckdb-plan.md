@@ -1,0 +1,121 @@
+# Plan: separate cleaning from metrics with dbt + DuckDB
+
+Status: draft, 2026-11-24. Step 1 (raw landing) is on branch `raw-landing`. Pass-rate tables are out of scope.
+
+## Goal
+Today `sync_dune.py` fetches, cleans (rao→TAO, timestamps, filters, dedup) and loads in one pass, and the metric logic
+is spread over Python (`network_snapshot`, `history_row`, the reserve sums) and Dune SQL (`dune/*.sql`). There are no data tests.
+Target: **raw files → dbt staging (cleaning) → dbt marts (metrics) → the same Dune tables**, with dbt tests, run on DuckDB.
+
+## Architecture: medallion layers in dbt
+| Layer | dbt name | Where | What it holds |
+|---|---|---|---|
+| **Bronze** | `sources` | GCS `vanta/raw/…`, `vanta/daily/…`, `vanta/seed/…` | Untouched API responses, never edited (create-only bucket) |
+| **Silver** | `staging` (`stg_<source>__<entity>`) | DuckDB | Cleaning only: types, rao→TAO, timestamps, dedup, choosing the right run. No business logic |
+| *(optional)* | `intermediate` (`int_*`) | DuckDB | Shared logic reused by 2+ gold models (e.g. stake events joined with prices). Add only when needed |
+| **Gold** | `marts` | DuckDB → uploaded to Dune | Metrics and the final tables, same names/columns as today's Dune tables |
+
+Folders: `dbt/models/staging/<source>/`, `dbt/models/intermediate/`, `dbt/models/marts/`. Dune queries stay thin
+`SELECT`s over gold tables (plus the Base USDC part that only Dune has).
+
+## Environments: dev and prod
+| | dev | prod |
+|---|---|---|
+| Who runs it | You / agents, locally or on PR branches | GitHub Actions on `main` only (later Prefect) |
+| dbt target | `dev`: `dbt/dev.duckdb` | `prod`: `dbt/prod.duckdb` built in CI |
+| Bronze input | Local copy of the GCS raw prefix (read-only) | GCS raw prefix |
+| Writes to GCS | Never | Raw landing + history (create-only service account) |
+| Writes to Dune | **Never** | Yes, after step 6, only from gold models |
+| API calls | None (reads saved files) | The daily sync's usual calls |
+
+This keeps experiments free: dev costs no Dune calls or Taostats calls. A separate Dune "dev" namespace is not
+needed (uploads cost calls and the free plan has no private tables). Add a `staging` environment only if a second
+person or a pre-prod Dune check is ever needed. Settings come from `profiles.yml` targets + env vars, never from code edits.
+
+## Engineering practices
+- **Version control:** everything in git (dbt models, tests, `profiles.yml` without secrets, the plan). Work on a branch,
+  merge by PR, `main` is what runs in prod. No direct pushes to `main`.
+- **CI on every PR:** offline Python tests + `dbt build --target dev` on a small fixture copy of the raw files
+  (checked into `dbt/fixtures/`, no PII, no positions). A failing test blocks the merge.
+- **Documentation:** every model and column described in `schema.yml`; `dbt docs generate` gives the lineage
+  (bronze → silver → gold → Dune table). AGENTS.md stays the entry point and links here; update both when behaviour changes.
+- **Pinned dependencies:** `requirements.txt` with exact versions (`requests`, `dbt-core`, `dbt-duckdb`, `duckdb`).
+- **Data contracts:** dbt model contracts (`contract: enforced`) on gold models so a renamed or retyped column fails the
+  build before it reaches Dune.
+- **Secrets:** only in `.env` / GitHub secrets, never in dbt files or logs.
+
+## Ground rules (apply to every step)
+- **Dune is not touched until step 6.** Steps 1–5 make 0 Dune calls and 0 extra Taostats/validator calls.
+- **The current sync stays the only writer to Dune** until a table is switched, one table at a time, each revertible.
+- **Same table names, columns and types** as today (`*_SCHEMA` in `sync_dune.py`), or the saved Dune queries break.
+- **Portable SQL** (no DuckDB-only functions in marts) so BigQuery can read the same GCS files later.
+- Aggregates only from the validator API; per-trader positions are never stored.
+
+## Double-check: what the raw files can and cannot rebuild
+Checked against the code on 2026-11-24. These gaps shape the plan:
+
+| Table | Rebuildable from raw? | Why / fix |
+|---|---|---|
+| `taostats_sn8_snapshot`, `pool_history`, `reserve_snapshot`, `treasury_reserve`, `buyback_events`, `reserve_outflows` | Yes, from the **latest run** | Each run re-fetches the full set. Use the newest run only, never a union of runs |
+| `vanta_payouts`, `vanta_payout_totals` | Yes, latest run | **But** the CSV is stored as a text string inside the JSON envelope; DuckDB can't easily `read_csv` a string. **Fix in step 1b:** write non-JSON bodies as their own `.csv.gz` file |
+| `taostats_sn8_alpha_burns` | **No, not alone** | Runs are incremental (last ~2 h of blocks), so raw holds only recent pages. **Fix:** upload `state/sn8_burns.json` once as a seed, then union seed + all raw burn pages, dedup on `burn_key` |
+| `vanta_network_snapshot` | **No** | Needs `/miner-positions`, which is deliberately not stored. **Keep the aggregation in Python** and land its output row as a raw `derived` file; dbt only reads it |
+| `vanta_daily_history` | Yes | Already in GCS (`vanta/daily/`); dbt reads those files |
+| Reserve USDC on Base (in `kpis.sql`) | **No** | Comes from Dune's own Base data. **Stays in Dune SQL**; marts provide the SN8 part |
+
+Other things to keep in mind:
+- `synced_at` is set in Python today; in dbt use the envelope's `fetched_at` (same meaning).
+- Amounts are JSON strings in rao. Cast to `DECIMAL(38,9)` before dividing, never to float, to match `rao()`.
+- Raw history starts at the first run with step 1 merged; there is no backfill of older raw responses.
+
+## Steps
+
+### 1. Raw landing (done on `raw-landing`, not merged)
+Every response saved to `raw_out/<run>/` and copied to `gs://vanta-dune-history-raw/vanta/raw/YYYY/MM/DD/<run>/` on `main`.
+**1b (before merge):** store CSV/text bodies as `.csv.gz` next to the envelope; land the `network_snapshot` output as a
+`derived` file; one-time upload of the burns cache as `vanta/seed/sn8_burns.json`. Then merge and do one manual run to
+check the GCS copy and the size per day.
+
+### 2. dbt project skeleton
+`dbt/` folder with `dbt-duckdb`, pinned in `requirements.txt` (also pin `requests`). Sources = local copy of the raw
+prefix (`gcloud storage cp -r` or DuckDB's `httpfs` with the CI login). DuckDB file is a build artefact, not committed:
+it can always be rebuilt from GCS.
+
+### 3. Staging models (cleaning only, 1:1 with today's fetchers)
+`stg_taostats__pool_history`, `stg_taostats__pool_snapshot`, `stg_taostats__burns`, `stg_taostats__stake_events`
+(reserve + buyback), `stg_taostats__accounts`, `stg_taostats__price`, `stg_vanta__payouts`, `stg_vanta__totals`,
+`stg_validator__network`. Each: pick the right run(s), unit conversion, timestamp normalisation, dedup.
+Port the Python unit tests' cases as dbt unit tests (`dbt:adding-dbt-unit-test`).
+
+### 4. Marts (metrics) + data tests
+One mart per Dune table, same columns: `vanta_payouts`, `vanta_reserve_outflows` (INTERNAL filter), `vanta_buyback_events`
+(direction), `vanta_reserve_snapshot`, `treasury_reserve`, etc. Move the payout KPIs that don't need Base data
+(count, total, avg, exact median, largest, last 30 d) into a `kpis_payouts` mart.
+Data tests replace the in-script empty check: `not_null`, `unique` on (tx_hash, subaccount_id, amount_usd, ts),
+`accepted_values` on direction, row count > 0, freshness on `fetched_at` < 36 h, reserve alpha > 0.
+
+### 5. Shadow comparison (1–2 weeks)
+CI job after the sync: build dbt, then compare each mart with the rows the script uploaded in the same run
+(written locally as NDJSON, no Dune read). Check row counts, sums of USD/alpha, max ts. Differences warn in the job
+summary; they never fail the sync. Exit criterion: 7 consecutive daily runs with exact matches.
+
+### 6. Switch over, one table at a time
+Upload a table from its mart with the existing `replace_table()` (same calls, same credits). Start with a low-risk
+1-row table (`treasury_reserve`), end with `vanta_payouts`. Revert = point that table back at the Python fetcher.
+Then thin out `dune/kpis.sql` to read the `kpis_payouts` mart plus the Base USDC part: `publish.py kpis` (1 call) +
+`dune query run 9168090` (1 call).
+
+### 7. Later (not part of this plan)
+Prefect orchestration, BigQuery external tables over the same GCS prefix, Docker if Prefect workers need it.
+
+## Cost
+| Step | Dune calls | Extra source API calls |
+|---|---|---|
+| 1–5 | 0 | 0 |
+| 6 | same as today per table; +2 for the `kpis.sql` update | 0 |
+
+## Risks
+- **A mart computes a number differently** → caught by the shadow comparison before any switch.
+- **Column renamed or retyped** → breaks saved Dune queries. A schema test compares mart columns with `*_SCHEMA`.
+- **Burns gap** if the seed upload is skipped → burns table would shrink to ~2 h. The row-count test (≥ the last uploaded count) blocks it.
+- **Raw files grow** with full backfills (~30 burn pages). Measure after the first week; add a GCS lifecycle rule if needed.
