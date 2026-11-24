@@ -488,7 +488,8 @@ def history_row(snap, payouts, totals, reserve, treasury, network):
         "treasury_tao": t.get("total_tao"), "treasury_usd": t.get("total_usd"),
         "onchain_payouts": len(payouts), "onchain_paid_usd": sum(p["amount_usd"] or 0 for p in payouts),
         "paid_all_rails_usd": totals[0].get("paid_to_date_usd"), "payouts_all_rails": totals[0].get("rewards"),
-        "total_traders": n.get("total_traders"), "volume_30d_usd": n.get("volume_30d_usd"),  # NULL if the validator step was skipped
+        "total_traders": n.get("total_traders"), "funded_traders": n.get("funded_traders"),  # NULL if the validator
+        "volume_30d_usd": n.get("volume_30d_usd"),                                            # step was skipped
     }
 
 
@@ -525,6 +526,8 @@ def rebuild_history(folder):
     if not rows:
         raise RuntimeError(f"no history rows in {folder}; refusing to clear {HISTORY_TABLE}")
     rows.sort(key=lambda r: r["synced_at"])
+    # exactly the schema's columns: files written before a column existed get NULL (e.g. funded_traders before 2026-11-25)
+    rows = [{c["name"]: r.get(c["name"]) for c in HISTORY_SCHEMA} for r in rows]
     return replace_table(HISTORY_TABLE, HISTORY_DESC, HISTORY_SCHEMA, rows), len(rows)
 
 
@@ -556,9 +559,9 @@ TOTALS_SCHEMA = [col("paid_to_date_usd", D, False), col("rewards", I), col("veri
 HISTORY_SCHEMA = [col("synced_at", T, False)] + [col(c, D) for c in (
     "alpha_price_tao", "market_cap_tao", "tao_usd", "reserve_alpha", "reserve_sn8_usd", "treasury_tao", "treasury_usd")] + [
     col("onchain_payouts", I), col("onchain_paid_usd", D), col("paid_all_rails_usd", D), col("payouts_all_rails", I),
-    col("total_traders", I), col("volume_30d_usd", D)]
+    col("total_traders", I), col("volume_30d_usd", D), col("funded_traders", I)]
 HISTORY_DESC = ("Vanta daily history, append-only: one row per daily sync (SN8 price, reserve, treasury, payouts, traders, "
-                "volume). Several rows on one day are possible: read the latest per day. Rebuild: sync_dune.py --rebuild-history DIR.")
+                "funded traders, volume). Several rows on one day are possible: read the latest per day. Rebuild: sync_dune.py --rebuild-history DIR.")
 NETWORK_SCHEMA = [col("total_traders", I, False), col("funded_traders", I, False), col("volume_30d_usd", D, False), col("volume_window_start", T),
                   col("volume_window_end", T), col("data_lag_hours", D), col("synced_at", T, False)]
 BUYBACK_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("direction", V, False),

@@ -375,8 +375,9 @@ class History(_Base):
         self.assertEqual((r["treasury_usd"], r["reserve_alpha"], r["tao_usd"]), (1400.0, 2.0, 200.0))
         self.assertIsNone(r["total_traders"])
         self.assertEqual(set(r), {c["name"] for c in s.HISTORY_SCHEMA})  # row matches the Dune schema exactly
-        r = s.history_row(*self.ARGS, [{"total_traders": 9, "volume_30d_usd": 1e9}])
-        self.assertEqual(r["total_traders"], 9)
+        self.assertIsNone(r["funded_traders"])
+        r = s.history_row(*self.ARGS, [{"total_traders": 9, "funded_traders": 7, "volume_30d_usd": 1e9}])
+        self.assertEqual((r["total_traders"], r["funded_traders"]), (9, 7))
 
     def test_off_by_default(self):
         with mock.patch.dict(s.os.environ, {}, clear=False), mock.patch.object(s, "dune") as d:
@@ -412,7 +413,10 @@ class History(_Base):
                 json.dump({"synced_at": t}, f)
         with mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
             self.assertEqual(s.rebuild_history(self.dir), ("dune.ns.t", 2))
-        self.assertEqual([r["synced_at"] for r in rep.call_args.args[3]], ["2026-11-24T06:20:00Z", "2026-11-25T06:20:00Z"])
+        rows = rep.call_args.args[3]
+        self.assertEqual([r["synced_at"] for r in rows], ["2026-11-24T06:20:00Z", "2026-11-25T06:20:00Z"])
+        self.assertEqual(set(rows[0]), {c["name"] for c in s.HISTORY_SCHEMA})  # old files: missing columns -> NULL
+        self.assertIsNone(rows[0]["funded_traders"])
 
 
 class DuneTarget(_Base):

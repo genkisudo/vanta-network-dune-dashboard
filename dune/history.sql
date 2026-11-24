@@ -9,6 +9,7 @@ SELECT date(synced_at) AS day,
        round(paid_all_rails_usd) AS paid_all_rails_usd,
        round(onchain_paid_usd) AS onchain_paid_usd,
        total_traders,
+       funded_traders,  -- NULL before 2026-11-25
        round(volume_30d_usd / 1e9, 2) AS volume_30d_usd_bn,
        alpha_price_tao,
        round(tao_usd, 2) AS tao_usd
