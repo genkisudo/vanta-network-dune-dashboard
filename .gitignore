@@ -24,3 +24,10 @@ __pycache__/
 .DS_Store
 history_out/
 raw_out/
+# dbt: local bronze copy, DuckDB files and build output are never committed
+dbt/data/
+dbt/*.duckdb
+dbt/*.duckdb.wal
+dbt/target/
+dbt/logs/
+dbt/dbt_packages/

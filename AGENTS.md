@@ -102,6 +102,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `sync_dune.py` — the sync script (only code that matters).
 - `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`, `dashboard.json` (layout and text widgets). `dune/howtodune.md` is Dune's "Writing Efficient Queries" guide (docs.dune.com): use partition filters (`block_date`, `blockchain`) on big tables such as `tokens.transfers`, as `kpis.sql` does.
 - `test_publish.py` — offline tests for `dune/publish.py`.
+- `dbt/` — medallion models on DuckDB (**dbt Core 1.12 + dbt-duckdb, never dbt Fusion 2.x**; run via `dbt/dbt.sh`). Skeleton + bronze sources only (step 2 of `docs/dbt-duckdb-plan.md`); not used by the sync or CI yet. See `dbt/README.md`.
 - `docs/validator_api.md` — Vanta validator REST API field notes (probed 2026-11-21): endpoints, errors, sizes, freshness, matches with Vanta's metrics page.
 - `docs/append-snapshot-history.md` — original plan for the daily history (implemented 2026-11-24 as `vanta_daily_history`); ledgers keep full replace.
 - `test_sync_dune.py` — offline unit tests.

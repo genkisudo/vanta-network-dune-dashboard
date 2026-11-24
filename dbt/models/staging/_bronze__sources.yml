@@ -1,0 +1,49 @@
+version: 2
+
+# Bronze: untouched files from gs://vanta-dune-history-raw/vanta (local copy: scripts/pull_bronze.sh).
+# Each raw file is one JSON envelope (source, url, params, fetched_at, run, body, body_file). Sources read it
+# with read_json_objects: one untyped `json` column per file, no schema guessing, so new API fields never break
+# parsing. Silver models extract and type what they need (json ->> 'url', json -> 'body', ...).
+# Paths come from env BRONZE_PATH (default data/bronze, relative to dbt/).
+# filename = full path, which holds the run folder: <UTC start>[_gh<run_id>-<attempt>].
+
+sources:
+  - name: bronze
+    description: Raw API responses saved by sync_dune.py (one folder per run), plus the burns seed and daily history rows.
+    tables:
+      - name: taostats_pools
+        description: /v1/subnets/pools (latest SN8 pool state). One file per run.
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_subnets_pools.json.gz', filename=true)"}
+      - name: taostats_pools_aggregate
+        description: /v1/subnets/pools/aggregate (24h market aggregates). One file per run.
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_subnets_pools_aggregate.json.gz', filename=true)"}
+      - name: taostats_pools_history
+        description: /v1/subnets/pools/history by_day. Several pages per run.
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_subnets_pools_history.json.gz', filename=true)"}
+      - name: taostats_burns
+        description: /v1/subnets/burns. Incremental (~2 h of blocks per run); combine with the burns seed.
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_subnets_burns.json.gz', filename=true)"}
+      - name: taostats_stake_events
+        description: /v1/subnets/stake-events for the reserve and buyback coldkeys (params.coldkey tells them apart).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_subnets_stake_events.json.gz', filename=true)"}
+      - name: taostats_accounts
+        description: /v1/accounts/{address} for the reserve and treasury wallets (address is in the url).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_accounts_*.json.gz', filename=true)"}
+      - name: taostats_price
+        description: /v1/price?asset=tao (TAO/USD).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_price.json.gz', filename=true)"}
+      - name: vanta_verify_json
+        description: verify.json, stored parsed (lifetime totals over all rails).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_vanta_verify_json.json.gz', filename=true)"}
+      - name: vanta_payouts_csv
+        description: verify/payouts.csv, byte-for-byte (all statuses; silver keeps status=onchain).
+        meta: {external_location: "read_csv('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_vanta_verify_payouts_csv.csv.gz', all_varchar=true, header=true, filename=true)"}
+      - name: derived_network_snapshot
+        description: The vanta_network_snapshot aggregate row computed in Python (positions are never stored).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_derived_vanta_network_snapshot.json.gz', filename=true)"}
+      - name: burns_seed
+        description: Full burns cache (dict keyed by burn_key), one gzipped copy per run.
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/seed/*/*/*/sn8_burns_*.json.gz', filename=true)"}
+      - name: daily_history
+        description: One vanta_daily_history row per run (newest per day wins).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/daily/*/*/*.json', filename=true)"}
