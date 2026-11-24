@@ -87,7 +87,10 @@ Every response saved to `raw_out/<run>/` and copied to `gs://vanta-dune-history-
 `derived` file; one-time upload of the burns cache as `vanta/seed/sn8_burns.json`. Then merge and do one manual run to
 check the GCS copy and the size per day.
 
-### 2. dbt project skeleton
+### 2. dbt project skeleton (done 2026-11-24, see `dbt/README.md`)
+dbt Core 1.12.7 + dbt-duckdb 1.11.1 + duckdb 2.0.1 (not dbt Fusion: no DuckDB adapter). Bronze sources use
+`read_json_objects` (one untyped `json` column per file), because a typed `columns={...}` clashes with dbt-duckdb's
+`{name}` placeholders in `external_location`. Original plan:
 `dbt/` folder with `dbt-duckdb`, pinned in `requirements.txt` (also pin `requests`). Sources = local copy of the raw
 prefix (`gcloud storage cp -r` or DuckDB's `httpfs` with the CI login). DuckDB file is a build artefact, not committed:
 it can always be rebuilt from GCS.

@@ -1,0 +1,5 @@
+# dbt toolchain for the medallion models (not used by the daily sync yet). Install into .venv on Python 3.12:
+#   uv venv -p python3.12 .venv && uv pip install -p .venv -r dbt/requirements.txt
+dbt-core==1.12.7
+dbt-duckdb==1.11.1
+duckdb==2.0.1

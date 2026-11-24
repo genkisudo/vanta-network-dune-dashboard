@@ -1,0 +1,24 @@
+# Vanta medallion models: bronze = GCS raw files (sources), silver = staging, gold = marts.
+# See docs/dbt-duckdb-plan.md. Run from this folder: ../.venv/bin/dbt build --profiles-dir .
+name: vanta
+version: "0.1.0"
+config-version: 2
+profile: vanta
+
+model-paths: ["models"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: target
+clean-targets: [target, dbt_packages]
+
+models:
+  vanta:
+    staging:        # silver: cleaning only, one model per source entity
+      +materialized: view
+      +schema: silver
+    intermediate:   # shared logic reused by 2+ gold models (only when needed)
+      +materialized: view
+      +schema: intermediate
+    marts:          # gold: final tables, same names/columns as the Dune tables
+      +materialized: table
+      +schema: gold

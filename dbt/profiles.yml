@@ -1,0 +1,13 @@
+# No secrets here. dev = local experiments (never uploads anywhere); prod = CI on main (later).
+# BRONZE_PATH points at the local copy made by scripts/pull_bronze.sh.
+vanta:
+  target: "{{ env_var('DBT_TARGET', 'dev') }}"
+  outputs:
+    dev:
+      type: duckdb
+      path: dev.duckdb
+      threads: 4
+    prod:
+      type: duckdb
+      path: prod.duckdb
+      threads: 4
