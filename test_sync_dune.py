@@ -481,7 +481,7 @@ class Network(_Base):
         F, P = "SUBACCOUNT_FUNDED", "PRO_CHALLENGE_FROM_STANDARD"
         coll = {"data": {
             "5A_1": [{"account_size": 1}, {"miner_bucket": F}],          # funded now
-            "5A_2": [{"miner_bucket": P}],                                # promoted to Pro: passed the evaluation
+            "5A_2": [{"miner_bucket": P}],                                # funded, moved on to the larger-account track
             "5A_3": [{"miner_bucket": "SUBACCOUNT_CHALLENGE"}],           # still in evaluation
             "5A_4": [{"miner_bucket": F}],                                # funded now AND in eliminations: counted once
             "5B": [{"miner_bucket": F}],                                  # not a subaccount
@@ -489,11 +489,13 @@ class Network(_Base):
         elim = {"eliminations": [
             {"hotkey": "5A_4", "bucket_at_elimination": F},
             {"hotkey": "5C_1", "bucket_at_elimination": F},              # funded, then eliminated
-            {"hotkey": "5C_2", "bucket_at_elimination": P},              # promoted to Pro, then eliminated
+            {"hotkey": "5C_2", "bucket_at_elimination": P},              # same, then eliminated
             {"hotkey": "5C_3", "bucket_at_elimination": "SUBACCOUNT_CHALLENGE"},  # failed the evaluation
+            {"hotkey": "5C_4", "bucket_at_elimination": "PRO_CHALLENGE_TRANSITION"},  # funded, then eliminated
+            {"hotkey": "5C_5", "bucket_at_elimination": "PRO_CHALLENGE_DIRECT"},  # never funded
             {"hotkey": "5D", "bucket_at_elimination": F},                # not a subaccount
             {"bucket_at_elimination": F}]}                               # no hotkey
-        self.assertEqual(s.funded_traders(coll, elim), 5)                # 5A_1, 5A_2, 5A_4, 5C_1, 5C_2
+        self.assertEqual(s.funded_traders(coll, elim), 6)                # 5A_1, 5A_2, 5A_4, 5C_1, 5C_2, 5C_4
 
     def test_empty_eliminations_skips(self):
         now = int(s.time.time() * 1000)

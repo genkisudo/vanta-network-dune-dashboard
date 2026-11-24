@@ -63,7 +63,11 @@ PAYOUTS_CSV_URL = "https://www.vantatrading.io/verify/payouts.csv"  # per-payout
 VERIFY_RETRIES = 3      # retries on network errors / 429 / 5xx, backoff 15s, 30s, 45s
 VALIDATOR_URL = "https://validator.mainnet.vantatrading.io"  # override with env VALIDATOR_URL; see docs/validator_api.md
 DAY_MS = 86_400_000
-FUNDED_BUCKETS = ("SUBACCOUNT_FUNDED", "PRO_CHALLENGE_FROM_STANDARD")  # passed / Instant Funded / promoted to Pro
+# Validator buckets that mean "funded" (Vanta's vali_objects/enums/miner_bucket_enum.py): reached by passing the
+# evaluation (SUBACCOUNT_CHALLENGE) or by buying Instant Funded (created straight into SUBACCOUNT_FUNDED or
+# PRO_CHALLENGE_FROM_STANDARD). The PRO_* ones are internal names for the larger-account track a funded account can
+# move to. PRO_CHALLENGE_DIRECT is left out: it comes from SUBACCOUNT_CHALLENGE, i.e. not funded yet.
+FUNDED_BUCKETS = ("SUBACCOUNT_FUNDED", "PRO_CHALLENGE_TRANSITION", "PRO_CHALLENGE_FROM_STANDARD", "PRO_FUNDED")
 MAX_VALIDATOR_LAG_H = 72  # tier-0 positions lag ~24 h; older than this means the validator data is stale: skip
 
 

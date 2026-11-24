@@ -82,7 +82,7 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
      counter("treasury_usd", "Treasury reserve (wallet 5F6tnxzA…jw8y, TAO + alpha)", "$")),
     ("tile_traders", "network", "Total traders", counter("total_traders", "Total traders (incl. eliminated)")),
     ("tile_funded", "network", "Funded traders",
-     counter("funded_traders", "Ever funded: passed evaluation, Instant Funded or promoted to Pro (incl. eliminated)")),
+     counter("funded_traders", "Ever funded: passed evaluation or bought Instant Funded (incl. eliminated)")),
     ("tile_volume", "network", "30-day trading volume",
      dict(counter("volume_30d_usd_bn", "30-day trading volume (USD notional, ~24 h delay)", "$"), stringDecimal=2,
           stringSuffix="B")),

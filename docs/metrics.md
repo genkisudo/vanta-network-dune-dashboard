@@ -34,11 +34,17 @@ Status: **live** = on the Dune dashboard; **planned** = agreed, not built yet.
 |---|---|---|---|
 | Total traders | Trader subaccounts (hotkeys containing `_`) with a collateral record, eliminated included. Same definition as "Traders Over Time" on vantanetwork.io/metrics | `/collateral/` → `vanta_network_snapshot` | live |
 | 30-day trading volume | USD notional turnover: Σ \|order value\| of every order (opening and closing) in the 30 days ending at the newest order. Not profit or capital. Tier-0 key: data lags ~24 h | `/miner-positions?tier=0` → `vanta_network_snapshot` | live |
-| **Funded traders** | Trader subaccounts that have **ever** held a funded account, by passing an evaluation, buying Instant Funded, or being promoted to Pro; eliminated ones included. Computed as subaccounts now in `SUBACCOUNT_FUNDED` or `PRO_CHALLENGE_FROM_STANDARD`, plus eliminated subaccounts whose `bucket_at_elimination` is one of those, counting each hotkey once (`funded_traders()` in `sync_dune.py`). 701 on 2026-11-21, 765 on 2026-11-24 (181 funded now + 586 eliminated while funded, 2 in both; about 680 without Pro promotions). Higher than Payout Junction's "passed" count (527), which excludes Instant Funded and direct-Pro accounts. An empty `/eliminations` response skips the table (it would undercount to ~140) | `/collateral/` + `/eliminations` → `vanta_network_snapshot.funded_traders`; one value per day in `vanta_daily_history.funded_traders` (from 2026-11-25) | built, not yet live |
+| **Funded traders** | Trader subaccounts that have **ever** held a funded account, by passing an evaluation or buying Instant Funded; eliminated ones included. Computed as subaccounts now in a funded validator bucket (`SUBACCOUNT_FUNDED`, `PRO_CHALLENGE_TRANSITION`, `PRO_CHALLENGE_FROM_STANDARD`, `PRO_FUNDED`), plus eliminated subaccounts whose `bucket_at_elimination` is one of those, counting each hotkey once (`FUNDED_BUCKETS`, `funded_traders()` in `sync_dune.py`). 766 on 2026-11-24 (181 funded now + 587 eliminated while funded, 2 in both). Higher than Payout Junction's "passed" count (527), which leaves out Instant Funded accounts. An empty `/eliminations` response skips the table (it would undercount to ~180) | `/collateral/` + `/eliminations` → `vanta_network_snapshot.funded_traders`; one value per day in `vanta_daily_history.funded_traders` (from 2026-11-25) | built, not yet live |
 
 Notes:
-- **Direct-Pro** accounts were opened straight into Vanta's Pro assessment without a standard evaluation. We can't tell
-  them apart from promoted ones, because `initial_bucket` isn't available with a tier-0 key.
+- **The `PRO_*` buckets** are internal names in Vanta's validator code (`vali_objects/enums/miner_bucket_enum.py`) for a
+  larger-account track, not a product name traders see. A funded account can move onto it
+  (`SUBACCOUNT_FUNDED` → `PRO_CHALLENGE_TRANSITION` → `PRO_CHALLENGE_FROM_STANDARD` → `PRO_FUNDED`), and Instant Funded
+  accounts can be created straight into `PRO_CHALLENGE_FROM_STANDARD`. Either way the trader was funded, so these
+  buckets count. `PRO_CHALLENGE_DIRECT` comes from `SUBACCOUNT_CHALLENGE` (not funded yet), so it doesn't count.
+  On 2026-11-24 only `PRO_CHALLENGE_FROM_STANDARD` (27 now, 60 eliminated) and `PRO_CHALLENGE_TRANSITION`
+  (1 eliminated) were in use.
+- We can't split passed evaluations from Instant Funded purchases: `initial_bucket` isn't available with a tier-0 key.
 - Only aggregates from the validator API are published, never per-trader positions or P&L (Vanta's terms).
 
 ## Not built yet (on hold)
