@@ -10,6 +10,7 @@ select
     cast(json ->> 'onchain_payouts' as bigint)        as onchain_payouts,
     cast(json ->> 'payouts_all_rails' as bigint)      as payouts_all_rails,
     cast(json ->> 'total_traders' as bigint)          as total_traders,
+    cast(json ->> 'funded_traders' as bigint)         as funded_traders,  -- null before 2026-11-25
     row_number() over (partition by cast({{ to_ts("json ->> 'synced_at'") }} as date)
                        order by {{ to_ts("json ->> 'synced_at'") }} desc) = 1 as is_latest_of_day
 from {{ source('bronze', 'daily_history') }}

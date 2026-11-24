@@ -51,6 +51,7 @@ There are four sources. **Taostats** is a Bittensor block explorer API: it cover
 | Buyback: lifetime assets received, alpha deployed (USD) | **Taostats API** | `/v1/subnets/stake-events` (buyback wallet) → `vanta_buyback_events` | USD valued when each event settled |
 | SN8 market data: pool price, market cap, liquidity, burns, reserve outflows | **Taostats API** | `/v1/subnets/pools*`, `/burns`, `/stake-events` → `taostats_sn8_*`, `vanta_reserve_outflows` | Uploaded for analysis |
 | Total traders | **Vanta validator API** | `/collateral/` → `vanta_network_snapshot` | Trader subaccounts with collateral, eliminated included |
+| Funded traders | **Vanta validator API** | `/collateral/` + `/eliminations` → `vanta_network_snapshot` | Ever funded (passed an evaluation or bought Instant Funded), eliminated included. See [docs/metrics.md](docs/metrics.md) |
 | 30-day trading volume | **Vanta validator API** | `/miner-positions?tier=0` → `vanta_network_snapshot` | USD notional: Σ \|order value\| of every order in the 30 days to *Volume to*. Turnover, not profit. ~24 h data delay (tier-0 key), so it can differ from vantanetwork.io by a few % |
 
 ### Network numbers in detail
@@ -98,6 +99,7 @@ dbt/scripts/pull_bronze.sh && dbt/dbt.sh build
 | `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, `VALIDATOR_API_KEY`) |
 | `dbt/` | dbt Core + DuckDB medallion models over the raw files (local only for now); see `dbt/README.md` |
 | `docs/dbt-duckdb-plan.md` | Plan and rules for the dbt move: layers, dev/prod, idempotency, status per step |
+| `docs/metrics.md` | **Metric definitions** (single source of truth for every dashboard number) |
 | `docs/validator_api.md` | Validator API notes: endpoints, errors, sizes, freshness |
 | `AGENTS.md`, `CLAUDE.md`, `taostats.md` | Detailed context for contributors and AI agents |
 

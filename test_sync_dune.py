@@ -375,8 +375,9 @@ class History(_Base):
         self.assertEqual((r["treasury_usd"], r["reserve_alpha"], r["tao_usd"]), (1400.0, 2.0, 200.0))
         self.assertIsNone(r["total_traders"])
         self.assertEqual(set(r), {c["name"] for c in s.HISTORY_SCHEMA})  # row matches the Dune schema exactly
-        r = s.history_row(*self.ARGS, [{"total_traders": 9, "volume_30d_usd": 1e9}])
-        self.assertEqual(r["total_traders"], 9)
+        self.assertIsNone(r["funded_traders"])
+        r = s.history_row(*self.ARGS, [{"total_traders": 9, "funded_traders": 7, "volume_30d_usd": 1e9}])
+        self.assertEqual((r["total_traders"], r["funded_traders"]), (9, 7))
 
     def test_off_by_default(self):
         with mock.patch.dict(s.os.environ, {}, clear=False), mock.patch.object(s, "dune") as d:
@@ -412,7 +413,10 @@ class History(_Base):
                 json.dump({"synced_at": t}, f)
         with mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
             self.assertEqual(s.rebuild_history(self.dir), ("dune.ns.t", 2))
-        self.assertEqual([r["synced_at"] for r in rep.call_args.args[3]], ["2026-11-24T06:20:00Z", "2026-11-25T06:20:00Z"])
+        rows = rep.call_args.args[3]
+        self.assertEqual([r["synced_at"] for r in rows], ["2026-11-24T06:20:00Z", "2026-11-25T06:20:00Z"])
+        self.assertEqual(set(rows[0]), {c["name"] for c in s.HISTORY_SCHEMA})  # old files: missing columns -> NULL
+        self.assertIsNone(rows[0]["funded_traders"])
 
 
 class DuneTarget(_Base):
@@ -445,6 +449,7 @@ def order(uuid, t, value):
 
 class Network(_Base):
     END = 100 * DAY
+    ELIM = {"eliminations": [{"hotkey": "5A_1", "bucket_at_elimination": "SUBACCOUNT_FUNDED"}]}
 
     def summary(self, env, fetch):
         fd, path = tempfile.mkstemp()
@@ -472,6 +477,36 @@ class Network(_Base):
         self.assertEqual(r["data_lag_hours"], 24.0)
         self.assertEqual(r["volume_window_end"], "1970-04-11T00:00:00Z")
 
+    def test_funded_traders(self):
+        F, P = "SUBACCOUNT_FUNDED", "PRO_CHALLENGE_FROM_STANDARD"
+        coll = {"data": {
+            "5A_1": [{"account_size": 1}, {"miner_bucket": F}],          # funded now
+            "5A_2": [{"miner_bucket": P}],                                # funded, moved on to the larger-account track
+            "5A_3": [{"miner_bucket": "SUBACCOUNT_CHALLENGE"}],           # still in evaluation
+            "5A_4": [{"miner_bucket": F}],                                # funded now AND in eliminations: counted once
+            "5B": [{"miner_bucket": F}],                                  # not a subaccount
+            "5A_5": None}}                                                # malformed record list
+        elim = {"eliminations": [
+            {"hotkey": "5A_4", "bucket_at_elimination": F},
+            {"hotkey": "5C_1", "bucket_at_elimination": F},              # funded, then eliminated
+            {"hotkey": "5C_2", "bucket_at_elimination": P},              # same, then eliminated
+            {"hotkey": "5C_3", "bucket_at_elimination": "SUBACCOUNT_CHALLENGE"},  # failed the evaluation
+            {"hotkey": "5C_4", "bucket_at_elimination": "PRO_CHALLENGE_TRANSITION"},  # funded, then eliminated
+            {"hotkey": "5C_5", "bucket_at_elimination": "PRO_CHALLENGE_DIRECT"},  # never funded
+            {"hotkey": "5D", "bucket_at_elimination": F},                # not a subaccount
+            {"bucket_at_elimination": F}]}                               # no hotkey
+        self.assertEqual(s.funded_traders(coll, elim), 6)                # 5A_1, 5A_2, 5A_4, 5C_1, 5C_2, 5C_4
+
+    def test_empty_eliminations_skips(self):
+        now = int(s.time.time() * 1000)
+        coll = {"data": {"5A_1": [{"miner_bucket": "SUBACCOUNT_FUNDED"}]}}
+        pos = {"5A_1": {"positions": [{"orders": [order("a", now, 10.0)]}]}}
+        self.assertEqual(s.network_snapshot(coll, pos, now, {"eliminations": []})[0]["funded_traders"], 0)
+        def fetch():
+            with mock.patch.object(s, "validator", side_effect=[coll, {"eliminations": []}, pos]):
+                self.assertIsNone(s.fetch_network_snapshot())  # would undercount (~140 instead of ~700): skip
+        self.assertIn("validator API returned empty data", self.summary({"VALIDATOR_API_KEY": "k"}, fetch))
+
     def test_malformed_orders_ignored(self):
         pos = {"5A_1": {"positions": [{"orders": [order("a", self.END, 10.0), {"value": 99.0}, {"order_uuid": "x", "value": 5}]}]}}
         self.assertEqual(s.network_snapshot({"data": {"5A_1": []}}, pos, self.END)[0]["volume_30d_usd"], 10.0)
@@ -479,7 +514,7 @@ class Network(_Base):
     def test_stale_data_skips(self):
         stale = {"5A_1": {"positions": [{"orders": [order("a", 1, 10.0)]}]}}
         def fetch():
-            with mock.patch.object(s, "validator", side_effect=[{"data": {"5A_1": []}}, stale]):
+            with mock.patch.object(s, "validator", side_effect=[{"data": {"5A_1": []}}, self.ELIM, stale]):
                 self.assertIsNone(s.fetch_network_snapshot())
         text = self.summary({"VALIDATOR_API_KEY": "k"}, fetch)
         self.assertIn("validator data is stale", text)
@@ -502,7 +537,7 @@ class Network(_Base):
 
     def test_empty_data_skips(self):
         def fetch():
-            with mock.patch.object(s, "validator", side_effect=[{"data": {}}, {}]):
+            with mock.patch.object(s, "validator", side_effect=[{"data": {}}, {"eliminations": []}, {}]):
                 self.assertIsNone(s.fetch_network_snapshot())
         text = self.summary({"VALIDATOR_API_KEY": "k"}, fetch)
         self.assertIn("validator API returned empty data", text)
@@ -521,8 +556,10 @@ class Network(_Base):
         coll = {"data": {"5A_1": []}}
         pos = {"5A_1": {"positions": [{"orders": [order("a", now, 10.0)]}]}}
         def fetch():
-            with mock.patch.object(s, "validator", side_effect=[coll, pos]):
-                self.assertEqual(s.fetch_network_snapshot()[0]["total_traders"], 1)
+            with mock.patch.object(s, "validator", side_effect=[coll, self.ELIM, pos]) as v:
+                r = s.fetch_network_snapshot()[0]
+                self.assertEqual((r["total_traders"], r["funded_traders"]), (1, 1))
+            self.assertEqual(v.call_args_list[1].args, ("/eliminations",))
         self.assertEqual(self.summary({"VALIDATOR_API_KEY": "k"}, fetch), "")
 
     def test_validator_retries_5xx_not_4xx(self):
