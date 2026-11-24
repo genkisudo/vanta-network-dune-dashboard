@@ -17,6 +17,8 @@ flowchart LR
   D --> Q[dune/*.sql saved queries]
   Q --> DB[Dune dashboard]
   P[dune/publish.py] -.creates / updates.-> Q
+  S -->|raw API responses,<br/>burns seed, history row| G[(Cloud Storage<br/>vanta-dune-history-raw)]
+  G -.read-only copy.-> DBT[dbt Core + DuckDB<br/>bronze → silver → gold<br/>in development, not live]
 ```
 
 | Dune table | Contents | Source |
@@ -58,6 +60,18 @@ There are four sources. **Taostats** is a Bittensor block explorer API: it cover
 
 Keys: Taostats needs `TAOSTATS_API_KEY`, the validator API needs `VALIDATOR_API_KEY`, and Vanta's `verify.json` / `payouts.csv` need none.
 
+## Raw data and dbt (in progress)
+
+Each daily run on `main` also saves every API response it fetched, untouched, to Cloud Storage
+(`gs://vanta-dune-history-raw/vanta/raw/YYYY/MM/DD/<run>/`), plus a copy of the burns cache (`vanta/seed/`) and the
+daily history row (`vanta/daily/`). This costs no extra API or Dune calls. Raw files are only ever added, never
+overwritten, so any table can be rebuilt from them.
+
+A **dbt Core + DuckDB** project in [`dbt/`](dbt/README.md) builds on these files in medallion layers: bronze (raw files)
+→ silver (`stg_*`, cleaned and typed, done) → gold (one model per Dune table, next). It runs locally only: it doesn't
+upload to Dune or run in CI yet, so it can't affect the dashboard. Plan, rules and status:
+[docs/dbt-duckdb-plan.md](docs/dbt-duckdb-plan.md).
+
 ## Quick start
 
 ```bash
@@ -66,6 +80,10 @@ printf 'TAOSTATS_API_KEY=...\nDUNE_API_KEY=...\nVALIDATOR_API_KEY=...\n' > .env 
 python3 -m unittest -v test_sync_dune test_publish   # offline tests
 python3 sync_dune.py            # sync (about 3 min; Taostats free tier allows ~5 calls/min)
 python3 dune/publish.py --dry-run   # preview dashboard query updates (no API calls)
+
+# dbt (optional, local only; dbt Core, never dbt Fusion): see dbt/README.md
+uv venv -p python3.12 .venv && uv pip install -p .venv -r dbt/requirements.txt
+dbt/scripts/pull_bronze.sh && dbt/dbt.sh build
 ```
 
 > A sync overwrites live public Dune tables. `.env` is git-ignored, so never commit keys.
@@ -78,6 +96,8 @@ python3 dune/publish.py --dry-run   # preview dashboard query updates (no API ca
 | `dune/` | Saved dashboard SQL, `publish.py`, and `ids.json` (Dune IDs; keep it, or reruns create duplicates) |
 | `test_*.py` | Offline unit tests |
 | `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, `VALIDATOR_API_KEY`) |
+| `dbt/` | dbt Core + DuckDB medallion models over the raw files (local only for now); see `dbt/README.md` |
+| `docs/dbt-duckdb-plan.md` | Plan and rules for the dbt move: layers, dev/prod, idempotency, status per step |
 | `docs/validator_api.md` | Validator API notes: endpoints, errors, sizes, freshness |
 | `AGENTS.md`, `CLAUDE.md`, `taostats.md` | Detailed context for contributors and AI agents |
 
@@ -135,7 +155,9 @@ flowchart LR
 
 ## Next steps (small changes, high impact)
 
-1. **Keep daily history instead of overwriting.** Append each day's `vanta_network_snapshot` and `vanta_reserve_snapshot` row to a `*_history` table instead of replacing it. This gives "traders over time", "volume over time" and "reserve over time" charts. The API can't return past snapshots, so every day we wait is history lost. Design, including why the ledgers stay a full replace: [docs/append-snapshot-history.md](docs/append-snapshot-history.md). Not started.
+1. **Chart the daily history.** Done: `vanta_daily_history` gets one row per daily run since 2026-11-24 (also in Cloud Storage). Still open: put `dune/history.sql` on the dashboard ("traders / volume / reserve over time") once a few days of rows exist.
 2. **Make skipped data easier to notice.** A skipped validator table already exits 0 and writes a GitHub Actions job summary. Still open: failure email for the workflow, and "data as of" times on the dashboard from `synced_at` and `volume_window_end`, so stale numbers are obvious.
 3. **Add a monthly payouts bar chart.** The headline counters (total paid, reserve, traders) are already on the dashboard (PR #10). A monthly bar chart from `vanta_payouts` is still open. It's a few `publish.py` calls with no new data.
-4. **Pin dependencies.** Add `requirements.txt` with pinned `requests`, and later dbt and Prefect, and use it in `sync.yml`. That keeps the daily job reproducible and prepares the dbt + Prefect move.
+4. **Pin dependencies.** The dbt toolchain is pinned in `dbt/requirements.txt`. Still open: a pinned `requirements.txt` for the sync (`requests`) used by `sync.yml`.
+5. **Make the daily schedule reliable.** GitHub's cron has skipped or delayed runs (only one scheduled run actually started between 2026-11-21 and 2026-11-24). Trigger the workflow from an external scheduler (e.g. Cloud Scheduler), or move to Prefect as planned.
+6. **Finish the dbt move.** Gold models, a shadow comparison against the live upload, then switch tables one by one ([plan](docs/dbt-duckdb-plan.md)).
