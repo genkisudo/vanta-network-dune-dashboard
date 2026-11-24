@@ -141,12 +141,12 @@ The MVP is live. `fetch_network_snapshot()` writes `vanta_network_snapshot` (tot
 4. Write `dune/pass_rate.sql` etc., then `publish.py <key>` and `publish.py --dashboard none` (be gentle with Dune: about 10 calls a session).
 5. Cross-check against Payout Junction, as was done for payouts.
 
-**Resume here:** step 3, pass rate and evaluation tables.
+**On hold (decided 2026-11-24):** step 3, pass rate and evaluation tables, isn't needed for now. Current work is the dbt + DuckDB move (`docs/dbt-duckdb-plan.md`).
 
 **Rules.** Publish **aggregates only**: no per-trader positions or P&L, per Vanta's terms (`dune_plan.md`). Account-level status rows are okay only if they hold no positions. **If the validator API fails, returns nothing usable, or is stale, skip only the validator tables** (decided 2026-11-21). Log a warning, append a GitHub Actions job summary when `GITHUB_STEP_SUMMARY` is set, leave those Dune tables untouched (keep the last good data, never clear them), and keep updating payouts, reserve and the SN8 tables as normal. The run exits 0. An empty pool history, burns list, payout ledger, outflow list, or a zero reserve alpha balance still aborts before any Dune clear, as before.
 
-## Planned: dbt + Prefect (not started)
-The project will probably move to **dbt** (modelling) and **Prefect** (orchestration). Nothing is set up yet; this is the target shape so new code doesn't fight it.
+## Planned: dbt + Prefect (dbt in progress, Prefect not started)
+The project is moving to **dbt** (modelling) and **Prefect** (orchestration). **Status 2026-11-24:** raw landing to GCS is live, and the dbt Core + DuckDB project in `dbt/` has bronze sources and silver models (steps 1–3 of `docs/dbt-duckdb-plan.md`, which is the detailed, current plan). **Resume here:** step 4, gold models. Prefect isn't set up yet. The section below is the original target shape.
 
 **Why.** Today one script does extract, transform and load, and Dune SQL holds the metric logic (`dune/*.sql`). That's fine for 7 tables, but metric definitions (pass rate, 30-day volume, reserve) are spread between Python and SQL, there are no data tests, and scheduling/retries live in a GitHub Actions cron plus hand-written retry loops.
 
