@@ -40,6 +40,8 @@ HISTORY_OUT = os.path.join(HERE, "history_out")  # this run's history row; the w
 HISTORY_TABLE = "vanta_daily_history"
 RAW_OUT = os.path.join(HERE, "raw_out")  # untouched API responses of this run; the workflow copies them to Cloud Storage
 RAW_SKIP = ("/miner-positions",)         # per-trader positions (~1 GB parsed): never stored, aggregates only
+# Run folder = <UTC start>_<RAW_RUN_ID>. CI sets RAW_RUN_ID=gh<run_id>-<attempt>: each attempt gets its own name, so
+# re-copying a folder is a no-op and no two runs share one. Local runs are tagged "local" (they never upload).
 MIN_GAP = 13.0          # seconds between Taostats calls (~4.6/min, under the ~5/min limit)
 MAX_429_RETRIES = 4
 OVERLAP_BLOCKS = 600    # re-fetch the last ~2h of burns each run to catch late indexing
@@ -118,7 +120,8 @@ def raw_save(source, url, params, body):
         slug = re.sub(r"[^A-Za-z0-9]+", "_", url.split("://")[-1].split("/", 1)[-1]).strip("_")[:80]
         os.makedirs(_raw["dir"], exist_ok=True)
         stem = f"{_raw['n']:03d}_{source}_{slug}"
-        env = {"source": source, "url": url, "params": params or {}, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "body": body}
+        env = {"source": source, "url": url, "params": params or {}, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+               "run": _raw.get("run"), "body": body}
         if isinstance(body, str):
             ext = url.rsplit(".", 1)[-1].lower() if "." in url.rsplit("/", 1)[-1] else "txt"
             env["body"], env["body_file"] = None, f"{stem}.{ext}.gz"
@@ -128,6 +131,12 @@ def raw_save(source, url, params, body):
             json.dump(env, f, default=str)
     except Exception as e:
         log.warning("raw copy of %s not saved: %s", url, e)
+
+
+def raw_run_name():
+    """<YYYYMMDDTHHMMSSZ>_<tag>: sortable by start time, unique per CI attempt. The tag is sanitised (path-safe)."""
+    tag = re.sub(r"[^A-Za-z0-9-]+", "-", os.environ.get("RAW_RUN_ID") or "local").strip("-") or "local"
+    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "_" + tag
 
 
 def taostats(path, params):
@@ -560,7 +569,8 @@ def main():
         return 0
     t0 = time.time()
     full = "--full" in sys.argv
-    _raw["dir"] = os.path.join(RAW_OUT, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
+    _raw["run"] = raw_run_name()
+    _raw["dir"] = os.path.join(RAW_OUT, _raw["run"])
     log.info("=== SN8 sync start (namespace=%s private=%s full=%s)", NS, PRIVATE, full)
     try:
         snap = fetch_snapshot()

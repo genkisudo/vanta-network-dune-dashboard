@@ -17,6 +17,8 @@ jobs:
   sync:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      RAW_RUN_ID: gh${{ github.run_id }}-${{ github.run_attempt }}   # raw folder / seed name: one per attempt
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -49,7 +51,7 @@ jobs:
         # one immutable file per run: gs://<bucket>/vanta/daily/YYYY/MM/<synced_at>.json (the account can't overwrite or delete)
         run: |
           for f in history_out/*.json; do
-            n=$(basename "$f"); gcloud storage cp "$f" "gs://${{ vars.GCS_BUCKET }}/vanta/daily/${n:0:4}/${n:5:2}/$n"
+            n=$(basename "$f"); gcloud storage cp --no-clobber "$f" "gs://${{ vars.GCS_BUCKET }}/vanta/daily/${n:0:4}/${n:5:2}/$n"
           done
       - name: Copy raw API responses to Cloud Storage
         # also on failed runs (useful for debugging); never fails the job: raw landing is a side copy
@@ -58,15 +60,15 @@ jobs:
         # gs://<bucket>/vanta/raw/YYYY/MM/DD/<run>/NNN_<source>_<path>.json.gz, new objects only
         run: |
           for d in raw_out/*/; do
-            r=$(basename "$d"); gcloud storage cp -r "$d" "gs://${{ vars.GCS_BUCKET }}/vanta/raw/${r:0:4}/${r:4:2}/${r:6:2}/"
+            r=$(basename "$d"); gcloud storage cp -r --no-clobber "$d" "gs://${{ vars.GCS_BUCKET }}/vanta/raw/${r:0:4}/${r:4:2}/${r:6:2}/"
           done
       - name: Copy burns cache to Cloud Storage (seed for the dbt burns model)
         # raw runs hold only the last ~2 h of burns, so dbt needs the full cache as a seed; a new gzipped object per run
         if: always() && github.ref == 'refs/heads/main' && hashFiles('state/sn8_burns.json') != ''
         continue-on-error: true
         run: |
-          r=$(date -u +%Y%m%dT%H%M%SZ); gzip -c state/sn8_burns.json > "sn8_burns_$r.json.gz"
-          gcloud storage cp "sn8_burns_$r.json.gz" "gs://${{ vars.GCS_BUCKET }}/vanta/seed/${r:0:4}/${r:4:2}/${r:6:2}/"
+          r=$(date -u +%Y%m%dT%H%M%SZ)_$RAW_RUN_ID; gzip -c state/sn8_burns.json > "sn8_burns_$r.json.gz"
+          gcloud storage cp --no-clobber "sn8_burns_$r.json.gz" "gs://${{ vars.GCS_BUCKET }}/vanta/seed/${r:0:4}/${r:4:2}/${r:6:2}/"
       - name: Upload log
         if: always()
         uses: actions/upload-artifact@v4
