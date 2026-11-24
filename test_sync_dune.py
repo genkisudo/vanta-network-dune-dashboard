@@ -8,6 +8,24 @@ from unittest import mock
 
 import sync_dune as s
 
+
+_TMP_RAW = tempfile.mkdtemp()
+
+
+def setUpModule():
+    # main() turns raw saving on; never let tests write into the real raw_out/ (2026-11-24: test CSVs landed in GCS)
+    s.RAW_OUT = _TMP_RAW
+
+
+def tearDownModule():
+    s._raw.update(dir=None, n=0)
+    shutil.rmtree(_TMP_RAW, ignore_errors=True)
+
+
+class _Base(unittest.TestCase):
+    def setUp(self):
+        self.addCleanup(s._raw.update, {"dir": None, "n": 0})  # raw saving off again after every test
+
 R = s.RESERVE
 TRADER = "5TraderTraderTraderTraderTraderTraderTraderTrad"
 
@@ -26,7 +44,7 @@ class Resp:
         return self._b
 
 
-class Units(unittest.TestCase):
+class Units(_Base):
     def test_rao(self):
         self.assertEqual(s.rao("1000000000"), 1.0)
         self.assertEqual(s.rao("37151728220"), 37.15172822)
@@ -39,7 +57,7 @@ class Units(unittest.TestCase):
         self.assertIsNone(s.ts(None))
 
 
-class Outflows(unittest.TestCase):
+class Outflows(_Base):
     def run_fetch(self, events):
         with mock.patch.object(s, "paged", return_value=events) as p:
             out = s.fetch_outflows()
@@ -88,7 +106,7 @@ def csv_resp(*rows, code=200):
     return r
 
 
-class VantaPayouts(unittest.TestCase):
+class VantaPayouts(_Base):
     def fetch(self, resp):
         with mock.patch.object(s.requests, "get", return_value=resp), mock.patch.object(s.time, "sleep"):
             return s.fetch_vanta_payouts()
@@ -131,7 +149,7 @@ class VantaPayouts(unittest.TestCase):
             self.fetch(Resp(503))
 
 
-class PayoutTotals(unittest.TestCase):
+class PayoutTotals(_Base):
     def fetch(self, body, code=200):
         with mock.patch.object(s.requests, "get", return_value=Resp(code, body)) as g, mock.patch.object(s.time, "sleep"):
             out = s.fetch_payout_totals()
@@ -152,7 +170,7 @@ class PayoutTotals(unittest.TestCase):
             self.fetch({"ok": False})
 
 
-class Reserve(unittest.TestCase):
+class Reserve(_Base):
     def test_sums_sn8_only(self):
         acct = {"data": [{"timestamp": "2026-11-21T12:00:00.000Z", "block_number": 1, "balance_free": "3000000000",
                           "alpha_balances": [
@@ -170,7 +188,7 @@ class Reserve(unittest.TestCase):
         self.assertEqual(r["total_usd"], 12600.0)
 
 
-class Treasury(unittest.TestCase):
+class Treasury(_Base):
     def test_totals_all_subnets(self):
         acct = {"data": [{"timestamp": "2026-11-23T12:00:00.000Z", "block_number": 1, "balance_free": "1000000000",
                           "alpha_balances": [
@@ -183,7 +201,7 @@ class Treasury(unittest.TestCase):
         self.assertEqual(r["total_usd"], 9200.0)
 
 
-class Buyback(unittest.TestCase):
+class Buyback(_Base):
     def test_directions(self):
         ev = lambda a, t, x: {"timestamp": "2026-10-01T00:00:00.000Z", "block_number": 1, "extrinsic_id": x, "action": a,
                               "is_transfer": t, "transfer_address": "5X" if t else None, "hotkey": "h",
@@ -197,8 +215,9 @@ class Buyback(unittest.TestCase):
         self.assertEqual((out[0]["alpha"], out[0]["usd_value"]), (2.0, 15.5))
 
 
-class RateLimit(unittest.TestCase):
+class RateLimit(_Base):
     def setUp(self):
+        super().setUp()
         self.clock = [1000.0]
         self.sleeps = []
         s._last_call[0] = 0.0
@@ -261,7 +280,7 @@ class RateLimit(unittest.TestCase):
 TOTALS = [{"paid_to_date_usd": 1.0}]
 
 
-class SafetyCheck(unittest.TestCase):
+class SafetyCheck(_Base):
     def test_empty_payouts_never_touch_dune(self):
         rows = [{"ts": "t", "block_number": 1}]
         with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
@@ -336,7 +355,7 @@ class SafetyCheck(unittest.TestCase):
         self.assertNotIn("vanta_network_snapshot", [c.args[0] for c in rep.call_args_list])
 
 
-class History(unittest.TestCase):
+class History(_Base):
     ARGS = ([{"alpha_price_tao": 0.03, "market_cap_tao": 1.0}], [{"amount_usd": 10.0}, {"amount_usd": 5.5}],
             [{"paid_to_date_usd": 100.0, "rewards": 3}], [{"alpha_balance": 2.0, "total_usd": 20.0, "tao_usd": 200.0}],
             [{"total_tao": 7.0, "total_usd": 1400.0}])
@@ -396,7 +415,7 @@ class History(unittest.TestCase):
         self.assertEqual([r["synced_at"] for r in rep.call_args.args[3]], ["2026-11-24T06:20:00Z", "2026-11-25T06:20:00Z"])
 
 
-class DuneTarget(unittest.TestCase):
+class DuneTarget(_Base):
     def tearDown(self):
         s.read_dune_target()
 
@@ -424,7 +443,7 @@ def order(uuid, t, value):
     return {"order_uuid": uuid, "processed_ms": t, "value": value}
 
 
-class Network(unittest.TestCase):
+class Network(_Base):
     END = 100 * DAY
 
     def summary(self, env, fetch):
@@ -520,8 +539,9 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class RawLanding(unittest.TestCase):
+class RawLanding(_Base):
     def setUp(self):
+        super().setUp()
         self.d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.d)
         self.addCleanup(s._raw.update, {"dir": None, "n": 0})
@@ -583,3 +603,13 @@ class RawLanding(unittest.TestCase):
         s._raw.update(dir=self.d, n=0)
         s.raw_save("derived", "derived://vanta_network_snapshot", None, [{"total_traders": 5}])
         self.assertEqual(self.files(), ["001_derived_vanta_network_snapshot.json.gz"])
+
+
+class NoRawLeak(_Base):
+    def test_main_does_not_leave_saving_on_or_write_repo_raw_out(self):
+        self.assertEqual(s.RAW_OUT, _TMP_RAW)
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "fetch_snapshot", side_effect=RuntimeError("stop")):
+            s.main()
+        self.assertTrue(s._raw["dir"].startswith(_TMP_RAW))
