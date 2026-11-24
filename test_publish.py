@@ -41,26 +41,38 @@ class Publish(unittest.TestCase):
 
     def test_first_run_creates_everything_once(self):
         self.run_main()
-        self.assertEqual(len(self.calls), 22)
+        self.assertEqual(len(self.calls), 23)
         self.assertEqual(self.calls[-2:], [("dashboard", "create"), ("dashboard", "update")])
         ids = json.load(open(self.tmp))
         self.assertEqual(set(ids), {"kpis", "network", "top_payouts", "last_payouts", "dashboard_id", "dashboard_url",
                                     "tile_total_paid", "tile_total_paid_all", "tile_reserve", "tile_traders", "buyback",
-                                    "tile_buyback_received", "tile_buyback_deployed_usd", "tile_volume",
+                                    "tile_buyback_received", "tile_buyback_deployed_usd", "tile_volume", "tile_funded",
                                     "treasury", "tile_treasury"})
 
     def test_tiles_are_counters_on_existing_queries(self):
         self.run_main()
         ids = json.load(open(self.tmp))
         tiles = [a for a in self.full if a[:2] == ("viz", "create") and "counter" in a]
-        self.assertEqual(len(tiles), 8)
+        self.assertEqual(len(tiles), 9)
         got = {(a[a.index("--query-id") + 1], json.loads(a[a.index("--options") + 1])["counterColName"]) for a in tiles}
         self.assertEqual(got, {(str(ids["kpis"]["query_id"]), "total_usd"), (str(ids["kpis"]["query_id"]), "paid_all_rails_usd"), (str(ids["kpis"]["query_id"]), "reserve_usd"),
                                (str(ids["network"]["query_id"]), "total_traders"),
+                               (str(ids["network"]["query_id"]), "funded_traders"),
                                (str(ids["network"]["query_id"]), "volume_30d_usd_bn"),
                                (str(ids["buyback"]["query_id"]), "received_usd"), 
                                (str(ids["buyback"]["query_id"]), "deployed_usd"),
                                (str(ids["treasury"]["query_id"]), "treasury_usd")})
+
+    def test_new_tile_on_existing_query_rollout(self):
+        """The funded-traders rollout on the live ids: `network --viz --dashboard` = 6 Dune calls."""
+        self.run_main()
+        ids = json.load(open(self.tmp))
+        del ids["tile_funded"]
+        json.dump(ids, open(self.tmp, "w"))
+        self.calls.clear()
+        self.run_main("network", "--viz", "--dashboard")
+        self.assertEqual(self.calls, [("query", "update"), ("viz", "update"), ("viz", "update"), ("viz", "create"),
+                                      ("viz", "update"), ("dashboard", "update")])
 
     def test_tiles_only_run(self):
         self.run_main()
@@ -68,7 +80,7 @@ class Publish(unittest.TestCase):
         self.run_main("tiles")
         self.assertEqual(self.calls, [])  # already created: nothing to do
         self.run_main("tiles", "--viz")
-        self.assertEqual(self.calls, [("viz", "update")] * 8)
+        self.assertEqual(self.calls, [("viz", "update")] * 9)
 
     def test_tiles_added_to_existing_ids(self):
         self.run_main()
@@ -120,7 +132,7 @@ class Publish(unittest.TestCase):
         viz = json.loads(args[args.index("--visualization-widgets") + 1])
         self.assertEqual(text[0]["text"], "# Vanta Network")
         self.assertEqual(viz[0]["position"]["row"], 8)
-        self.assertEqual(len(viz), 14)  # queries missing from the layout are appended below, never dropped
+        self.assertEqual(len(viz), 15)  # queries missing from the layout are appended below, never dropped
         self.assertTrue(all(w["position"]["row"] >= 16 for w in viz[1:]))
 
     def test_pull_dashboard_saves_live_layout(self):

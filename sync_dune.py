@@ -15,7 +15,7 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.vanta_reserve_snapshot     1 row: current reserve balance (alpha, TAO, USD)
   <ns>.vanta_buyback_events       every SN8 stake event of the buyback wallet (buy, transfer_in/out, sell)
   <ns>.treasury_reserve           1 row: total balance of the TREASURY wallet (free TAO + alpha on all subnets, TAO, USD)
-  <ns>.vanta_network_snapshot     1 row: total traders + 30-day trading volume (Vanta validator API; skipped if it fails,
+  <ns>.vanta_network_snapshot     1 row: total traders, funded traders + 30-day trading volume (Vanta validator API; skipped if it fails,
                                   last good data kept, exit 0; a GitHub Actions job summary notes the skip)
 Daily history (append-only, only with HISTORY_APPEND=1, i.e. the daily job on main):
   <ns>.vanta_daily_history        1 row per run: SN8 price, reserve, treasury, payouts, traders, volume. Never cleared;
@@ -63,6 +63,7 @@ PAYOUTS_CSV_URL = "https://www.vantatrading.io/verify/payouts.csv"  # per-payout
 VERIFY_RETRIES = 3      # retries on network errors / 429 / 5xx, backoff 15s, 30s, 45s
 VALIDATOR_URL = "https://validator.mainnet.vantatrading.io"  # override with env VALIDATOR_URL; see docs/validator_api.md
 DAY_MS = 86_400_000
+FUNDED_BUCKETS = ("SUBACCOUNT_FUNDED", "PRO_CHALLENGE_FROM_STANDARD")  # passed / Instant Funded / promoted to Pro
 MAX_VALIDATOR_LAG_H = 72  # tier-0 positions lag ~24 h; older than this means the validator data is stale: skip
 
 
@@ -378,18 +379,31 @@ def validator(path, params=None):
         time.sleep(30)
 
 
-def network_snapshot(collateral, positions, now_ms):
+def funded_traders(collateral, eliminations):
+    """Subaccounts that ever held a funded account (docs/metrics.md): now in a FUNDED_BUCKETS bucket (/collateral/
+    current-state record), or eliminated while in one (/eliminations bucket_at_elimination). A set of hotkeys, so an
+    account found in both is counted once."""
+    now = {hk for hk, recs in collateral["data"].items() if "_" in hk
+           and any(isinstance(r, dict) and r.get("miner_bucket") in FUNDED_BUCKETS for r in recs or [])}
+    gone = {e.get("hotkey") for e in eliminations.get("eliminations") or []
+            if "_" in (e.get("hotkey") or "") and e.get("bucket_at_elimination") in FUNDED_BUCKETS}
+    return len(now | gone)
+
+
+def network_snapshot(collateral, positions, now_ms, eliminations=None):
     """Aggregates only. total_traders = entity subaccounts (hotkeys '<entity>_<n>') with a collateral record,
     eliminated included (Vanta's "Traders Over Time"). volume_30d_usd = sum of |order value| (USD notional) over the
-    30 days ending at the newest order in the tier-0 positions file (which withholds the last 24 h)."""
+    30 days ending at the newest order in the tier-0 positions file (which withholds the last 24 h).
+    funded_traders: see funded_traders(); 0 when /eliminations is missing or empty (the caller then skips)."""
     traders = sum("_" in hk for hk in collateral["data"])
+    funded = funded_traders(collateral, eliminations) if (eliminations or {}).get("eliminations") else 0
     orders = {o["order_uuid"]: o for m in positions.values() for p in m.get("positions") or [] for o in p.get("orders") or []
               if o.get("order_uuid") and o.get("processed_ms")}  # malformed orders are ignored, not fatal
     end = max((o["processed_ms"] for o in orders.values()), default=0)
     start = end - 30 * DAY_MS
     vol = sum(abs(o.get("value") or 0) for o in orders.values() if start < o["processed_ms"] <= end)
     iso = lambda ms: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ms / 1000))
-    return [{"total_traders": traders, "volume_30d_usd": vol, "volume_window_start": iso(start),
+    return [{"total_traders": traders, "funded_traders": funded, "volume_30d_usd": vol, "volume_window_start": iso(start),
              "volume_window_end": iso(end), "data_lag_hours": round((now_ms - end) / 3.6e6, 1), "synced_at": iso(now_ms)}]
 
 
@@ -415,14 +429,15 @@ def fetch_network_snapshot():
         write_step_summary("VALIDATOR_API_KEY is not set")
         return None
     try:
-        rows = network_snapshot(validator("/collateral/"), validator("/miner-positions", {"tier": 0}), time.time() * 1000)
+        coll, elim = validator("/collateral/"), validator("/eliminations")  # small calls first: fail before the 23 MB one
+        rows = network_snapshot(coll, validator("/miner-positions", {"tier": 0}), time.time() * 1000, elim)
         # positions are never stored, so dbt can't rebuild this table: land the aggregate row (before the checks below)
         raw_save("derived", "derived://vanta_network_snapshot", None, rows)
     except Exception as e:
         log.warning("validator API failed, skipping vanta_network_snapshot (last good data kept): %s", e)
         write_step_summary(f"validator API failed: {e}")
         return None
-    if not rows[0]["total_traders"] or not rows[0]["volume_30d_usd"]:
+    if not rows[0]["total_traders"] or not rows[0]["volume_30d_usd"] or not rows[0]["funded_traders"]:
         log.warning("validator API returned empty data, skipping vanta_network_snapshot: %s", rows[0])
         write_step_summary("validator API returned empty data")
         return None
@@ -544,7 +559,7 @@ HISTORY_SCHEMA = [col("synced_at", T, False)] + [col(c, D) for c in (
     col("total_traders", I), col("volume_30d_usd", D)]
 HISTORY_DESC = ("Vanta daily history, append-only: one row per daily sync (SN8 price, reserve, treasury, payouts, traders, "
                 "volume). Several rows on one day are possible: read the latest per day. Rebuild: sync_dune.py --rebuild-history DIR.")
-NETWORK_SCHEMA = [col("total_traders", I, False), col("volume_30d_usd", D, False), col("volume_window_start", T),
+NETWORK_SCHEMA = [col("total_traders", I, False), col("funded_traders", I, False), col("volume_30d_usd", D, False), col("volume_window_start", T),
                   col("volume_window_end", T), col("data_lag_hours", D), col("synced_at", T, False)]
 BUYBACK_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("direction", V, False),
                   col("counterparty", V), col("hotkey", V), col("alpha", D, False), col("tao_value", D), col("usd_value", D),
@@ -605,7 +620,7 @@ def main():
         ]
         if network:
             log.info("fetched: network %s", network[0])
-            names.append(replace_table("vanta_network_snapshot", "Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA, network))
+            names.append(replace_table("vanta_network_snapshot", "Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA, network))
         append_history(history_row(snap, payouts, totals, reserve, treasury, network))
     except Exception as e:
         log.exception("sync FAILED: %s", e)

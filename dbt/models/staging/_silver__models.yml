@@ -80,7 +80,7 @@ models:
           - accepted_values: {arguments: {values: [onchain, reference, withheld]}, config: {severity: warn}}
 
   - name: stg_validator__network_snapshot
-    description: Total traders + 30-day volume (computed in Python, positions never stored), one row per run.
+    description: Total traders, funded traders (null before 2026-11-24) + 30-day volume (computed in Python, positions never stored), one row per run.
     data_tests:
       - unique: {column_name: run_id}
     columns:

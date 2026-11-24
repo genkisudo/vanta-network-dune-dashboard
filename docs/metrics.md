@@ -1,0 +1,50 @@
+# Metric definitions
+
+This file is the single source of truth for what each dashboard metric means. Other files (`README.md`, `AGENTS.md`,
+`dune/*.sql` comments, the tile labels in `dune/publish.py`, and the dbt gold models' `description:`) should match it
+and link here. When a definition changes, update this file first.
+
+Status: **live** = on the Dune dashboard; **planned** = agreed, not built yet.
+
+## Payouts
+
+| Metric | Definition | Source → table | Status |
+|---|---|---|---|
+| Total Payouts (incl. bank withdrawals) | Vanta's official lifetime total paid to traders over every rail (on-chain + bank/Stripe), since 2026-04-07. Bank payouts can't be verified on-chain | `verify.json` `counters.paid_to_date_usd` → `vanta_payout_totals` | live |
+| Onchain Payouts (bank withdrawals excluded) | Sum in USD of Vanta's ledger payouts with `status=onchain` and a `tx_hash` (USDC on Base, SN8 α on Bittensor), since 2026-06-01. Rows are deduplicated on (tx_hash, subaccount_id, amount_usd, ts) | `verify/payouts.csv` → `vanta_payouts` | live |
+| Payouts | Number of on-chain ledger payouts (same scope as above) | `vanta_payouts` | live |
+| Subaccounts paid | Distinct `subaccount_id`s with at least one on-chain payout | `vanta_payouts` | live |
+| Average / median / largest payout | Mean, exact median (sorted array, not `approx_percentile`) and maximum of on-chain payout amounts in USD | `vanta_payouts` | live |
+| Last 30 days | Sum of on-chain payouts with `ts` in the 30 days before the query runs | `vanta_payouts` | live |
+| Top 10 / last 10 payouts | The 10 largest and the 10 most recent on-chain payouts | `vanta_payouts` | live |
+
+## Reserve, treasury and buyback
+
+| Metric | Definition | Source → table | Status |
+|---|---|---|---|
+| On-chain reserve | SN8 part + USDC part. SN8 part = (SN8 α held by reserve wallet `5EBzTWPQ…uYn` × pool price in TAO + free TAO) × TAO/USD. USDC part = native USDC held by Base payout wallet `0xdfbe…1ab3` (inflows − outflows) | Taostats `/v1/accounts`, `/v1/price` → `vanta_reserve_snapshot`; Dune `tokens.transfers` (Base) in `kpis.sql` | live |
+| Treasury reserve | Total balance of Vanta wallet `5F6tnxzA…jw8y`: free TAO + alpha on every subnet valued in TAO, × TAO/USD. Separate from the on-chain reserve | Taostats `/v1/accounts`, `/v1/price` → `treasury_reserve` | live |
+| Lifetime assets received (buyback) | Σ USD value, at settlement, of SN8 α that came into buyback wallet `5CXSLbyK…NmKfK` (`buy` = bought with TAO, plus `transfer_in`) | Taostats `/v1/subnets/stake-events` → `vanta_buyback_events` | live |
+| Alpha deployed (USD) | Σ USD value, at settlement, of SN8 α sent out of the buyback wallet (`transfer_out`) | `vanta_buyback_events` | live |
+| Reserve outflows | SN8 α transfers out of the reserve wallet since 2026-06-01, internal wallets excluded. Treasury movements, **not** trader payouts | Taostats stake-events → `vanta_reserve_outflows` | table only |
+
+## Network (Vanta validator API)
+
+| Metric | Definition | Source → table | Status |
+|---|---|---|---|
+| Total traders | Trader subaccounts (hotkeys containing `_`) with a collateral record, eliminated included. Same definition as "Traders Over Time" on vantanetwork.io/metrics | `/collateral/` → `vanta_network_snapshot` | live |
+| 30-day trading volume | USD notional turnover: Σ \|order value\| of every order (opening and closing) in the 30 days ending at the newest order. Not profit or capital. Tier-0 key: data lags ~24 h | `/miner-positions?tier=0` → `vanta_network_snapshot` | live |
+| **Funded traders** | Trader subaccounts that have **ever** held a funded account, by passing an evaluation, buying Instant Funded, or being promoted to Pro; eliminated ones included. Computed as subaccounts now in `SUBACCOUNT_FUNDED` or `PRO_CHALLENGE_FROM_STANDARD`, plus eliminated subaccounts whose `bucket_at_elimination` is one of those, counting each hotkey once (`funded_traders()` in `sync_dune.py`). 701 on 2026-11-21, 765 on 2026-11-24 (181 funded now + 586 eliminated while funded, 2 in both; about 680 without Pro promotions). Higher than Payout Junction's "passed" count (527), which excludes Instant Funded and direct-Pro accounts. An empty `/eliminations` response skips the table (it would undercount to ~140) | `/collateral/` + `/eliminations` → `vanta_network_snapshot.funded_traders` | built, not yet live |
+
+Notes:
+- **Direct-Pro** accounts were opened straight into Vanta's Pro assessment without a standard evaluation. We can't tell
+  them apart from promoted ones, because `initial_bucket` isn't available with a tier-0 key.
+- Only aggregates from the validator API are published, never per-trader positions or P&L (Vanta's terms).
+
+## Not built yet (on hold)
+
+Pass rate (passed ÷ (passed + failed), all-time and 7/30/90 days), evaluations started/running/finished, how
+evaluations end, and pass rate by account size. Target rules and Payout Junction parity notes: `AGENTS.md`,
+"Validator data".
+
+Gross tota lrewards paid / number of funded traders = payout per account. 
