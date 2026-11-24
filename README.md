@@ -9,7 +9,7 @@ Dune doesn't index Bittensor, so a small Python sync pulls the data from APIs an
 
 ```mermaid
 flowchart LR
-  V[vantatrading.io/verify.json<br/>official payout ledger] --> S
+  V[vantatrading.io/verify<br/>payouts.csv + verify.json totals] --> S
   T[Taostats API<br/>SN8 pool, burns, reserve] --> S
   VA[Vanta validator API<br/>traders, 30-day volume] --> S
   S[sync_dune.py<br/>GitHub Actions, daily 06:17 UTC] -->|full replace| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
@@ -21,7 +21,8 @@ flowchart LR
 
 | Dune table | Contents | Source |
 |---|---|---|
-| `vanta_payouts` | On-chain trader payouts in USD since 2026-06-01 (USDC on Base and SN8 on Bittensor) | `verify.json` |
+| `vanta_payouts` | On-chain trader payouts in USD since 2026-06-01 (USDC on Base and SN8 on Bittensor) | `verify/payouts.csv` |
+| `vanta_payout_totals` | Vanta's lifetime payout total, on-chain + bank (Stripe), with payout counts per rail | `verify.json` |
 | `vanta_reserve_snapshot` | Current reserve: SN8 alpha, free TAO, USD value | Taostats `/v1/accounts`, `/v1/price` |
 | `vanta_reserve_outflows` | SN8 alpha transfers out of the reserve, internal wallets excluded (treasury movements, not payouts) | Taostats `/v1/subnets/stake-events` |
 | `treasury_reserve` | Total balance of Vanta wallet `5F6tnxzA…jw8y`: free TAO, SN8 and other alpha in TAO, USD value | Taostats `/v1/accounts`, `/v1/price` |
@@ -39,11 +40,12 @@ There are four sources. **Taostats** is a Bittensor block explorer API: it cover
 
 | Dashboard metric | Source | Endpoint / table | Notes |
 |---|---|---|---|
-| Total paid, payouts, subaccounts paid, average, median, largest, last 30 days, top 10, last 10 | **Vanta payout ledger** | `vantatrading.io/verify.json` → `vanta_payouts` | Public, no key. On-chain payouts only (USDC on Base, SN8 on Bittensor); bank payouts excluded |
+| Total Payouts (incl. bank withdrawals) | **Vanta payout ledger** | `vantatrading.io/verify.json` `counters.paid_to_date_usd` → `vanta_payout_totals` | Vanta's official lifetime total since 2026-04-07: on-chain + bank (Stripe). Bank payouts can't be verified on-chain |
+| Onchain Payouts (bank withdrawals excluded), payouts, subaccounts paid, average, median, largest, last 30 days, top 10, last 10 | **Vanta payout ledger** | `vantatrading.io/verify/payouts.csv` → `vanta_payouts` | Public, no key. On-chain payouts only since 2026-06-01 (USDC on Base, SN8 on Bittensor); bank withdrawals excluded |
 | On-chain reserve: SN8 part (α balance, USD value) | **Taostats API** | `/v1/accounts/{reserve}` (α balance and its TAO value), `/v1/price?asset=tao` (TAO/USD) → `vanta_reserve_snapshot` | (α value in TAO + free TAO) × TAO/USD |
 | On-chain reserve: USDC part | **Dune's own Base data** | `tokens.transfers` in `dune/kpis.sql` | USDC held by the Base payout wallet |
 | Treasury reserve (wallet `5F6tnxzA…jw8y`) | **Taostats API** | `/v1/accounts/{wallet}` (free TAO + alpha on every subnet, valued in TAO), `/v1/price?asset=tao` → `treasury_reserve` | Total TAO × TAO/USD. Separate from the on-chain reserve above |
-| Buyback: lifetime assets received, alpha deployed (α and USD) | **Taostats API** | `/v1/subnets/stake-events` (buyback wallet) → `vanta_buyback_events` | USD valued when each event settled |
+| Buyback: lifetime assets received, alpha deployed (USD) | **Taostats API** | `/v1/subnets/stake-events` (buyback wallet) → `vanta_buyback_events` | USD valued when each event settled |
 | SN8 market data: pool price, market cap, liquidity, burns, reserve outflows | **Taostats API** | `/v1/subnets/pools*`, `/burns`, `/stake-events` → `taostats_sn8_*`, `vanta_reserve_outflows` | Uploaded for analysis |
 | Total traders | **Vanta validator API** | `/collateral/` → `vanta_network_snapshot` | Trader subaccounts with collateral, eliminated included |
 | 30-day trading volume | **Vanta validator API** | `/miner-positions?tier=0` → `vanta_network_snapshot` | USD notional: Σ \|order value\| of every order in the 30 days to *Volume to*. Turnover, not profit. ~24 h data delay (tier-0 key), so it can differ from vantanetwork.io by a few % |
@@ -53,7 +55,7 @@ There are four sources. **Taostats** is a Bittensor block explorer API: it cover
 - **30-day trading volume** is total USD notional traded on Vanta: the sum of the absolute USD value of every order (opening and closing) in the 30 days to *Volume to (UTC)*. It measures turnover, not profit or capital. Source: Vanta validator API `/miner-positions`. Our key is tier 0, so the data is delayed ~24 h and the window ends about a day before the sync. Vanta's metrics page uses a window that ends when you read it, so its figure can differ by a few % (2026-11-22: Vanta $2.26B, ours $2.42B).
 - **Total traders** is every trader subaccount with a collateral record, eliminated ones included (validator `/collateral/`, the same definition as Vanta's "Traders Over Time").
 
-Keys: Taostats needs `TAOSTATS_API_KEY`, the validator API needs `VALIDATOR_API_KEY`, and `verify.json` needs none.
+Keys: Taostats needs `TAOSTATS_API_KEY`, the validator API needs `VALIDATOR_API_KEY`, and Vanta's `verify.json` / `payouts.csv` need none.
 
 ## Quick start
 

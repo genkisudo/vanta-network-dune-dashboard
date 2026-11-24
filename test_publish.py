@@ -45,8 +45,8 @@ class Publish(unittest.TestCase):
         self.assertEqual(self.calls[-2:], [("dashboard", "create"), ("dashboard", "update")])
         ids = json.load(open(self.tmp))
         self.assertEqual(set(ids), {"kpis", "network", "top_payouts", "last_payouts", "dashboard_id", "dashboard_url",
-                                    "tile_total_paid", "tile_reserve", "tile_traders", "buyback",
-                                    "tile_buyback_received", "tile_buyback_deployed", "tile_buyback_deployed_usd", "tile_volume",
+                                    "tile_total_paid", "tile_total_paid_all", "tile_reserve", "tile_traders", "buyback",
+                                    "tile_buyback_received", "tile_buyback_deployed_usd", "tile_volume",
                                     "treasury", "tile_treasury"})
 
     def test_tiles_are_counters_on_existing_queries(self):
@@ -55,10 +55,10 @@ class Publish(unittest.TestCase):
         tiles = [a for a in self.full if a[:2] == ("viz", "create") and "counter" in a]
         self.assertEqual(len(tiles), 8)
         got = {(a[a.index("--query-id") + 1], json.loads(a[a.index("--options") + 1])["counterColName"]) for a in tiles}
-        self.assertEqual(got, {(str(ids["kpis"]["query_id"]), "total_usd"), (str(ids["kpis"]["query_id"]), "reserve_usd"),
+        self.assertEqual(got, {(str(ids["kpis"]["query_id"]), "total_usd"), (str(ids["kpis"]["query_id"]), "paid_all_rails_usd"), (str(ids["kpis"]["query_id"]), "reserve_usd"),
                                (str(ids["network"]["query_id"]), "total_traders"),
                                (str(ids["network"]["query_id"]), "volume_30d_usd_bn"),
-                               (str(ids["buyback"]["query_id"]), "received_usd"), (str(ids["buyback"]["query_id"]), "deployed_alpha"),
+                               (str(ids["buyback"]["query_id"]), "received_usd"), 
                                (str(ids["buyback"]["query_id"]), "deployed_usd"),
                                (str(ids["treasury"]["query_id"]), "treasury_usd")})
 
