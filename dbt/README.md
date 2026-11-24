@@ -22,9 +22,10 @@ dbt/dbt.sh debug             # profile + DuckDB connection
 ## Build and inspect
 ```bash
 dbt/dbt.sh build                       # silver views + tests in dbt/dev.duckdb
-.venv/bin/python -c "import duckdb; print(duckdb.connect('dbt/dev.duckdb', read_only=True).sql('select * from silver.stg_taostats__price'))"
+cd dbt && duckdb -readonly dev.duckdb -c "select * from silver.stg_taostats__price"
 ```
-Use the `.venv` duckdb (2.0.1): an older Homebrew `duckdb` CLI can't open the file.
+Run queries from `dbt/`: the views read bronze through relative paths (`data/bronze/...`). The `duckdb` CLI must be
+2.x (`brew upgrade duckdb`); 1.x can't open files written by duckdb 2.0.1.
 
 ## Environments
 `dev` (default) builds `dbt/dev.duckdb`; `DBT_TARGET=prod` builds `dbt/prod.duckdb` (CI on `main`, later).
