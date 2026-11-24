@@ -68,6 +68,17 @@ Other things to keep in mind:
 - Amounts are JSON strings in rao. Cast to `DECIMAL(38,9)` before dividing, never to float, to match `rao()`.
 - Raw history starts at the first run with step 1 merged; there is no backfill of older raw responses.
 
+## Idempotency rules (rebuilding from the same bronze files always gives the same tables)
+Bronze is append-only: every run, retry and re-run adds a new folder `<UTC start>_gh<run_id>-<attempt>` and never
+overwrites (`--no-clobber`, create-only account). Silver makes the result idempotent:
+- **Snapshot-style sources** (pools, pool history, accounts, price, stake events, payouts.csv, verify.json, derived
+  network row): use only the **newest run** (max folder name / `fetched_at`); per day for daily marts. Never union runs.
+- **Burns:** newest seed ∪ all raw burn pages, `qualify row_number() over (partition by burn_key order by fetched_at desc) = 1`.
+- **Payouts:** dedup on (tx_hash, subaccount_id, amount_usd, ts), as `fetch_vanta_payouts()` does today.
+- **Daily history:** newest row per UTC day (as `dune/history.sql`).
+- Ignore run folders tagged `local` if any ever appear in GCS; only `gh*` runs count.
+- Tests: running `dbt build` twice on the same files must give identical marts (add this as a CI check in step 5).
+
 ## Steps
 
 ### 1. Raw landing (done on `raw-landing`, not merged)

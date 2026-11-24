@@ -24,7 +24,7 @@ def tearDownModule():
 
 class _Base(unittest.TestCase):
     def setUp(self):
-        self.addCleanup(s._raw.update, {"dir": None, "n": 0})  # raw saving off again after every test
+        self.addCleanup(s._raw.update, {"dir": None, "n": 0, "run": None})  # raw saving off again after every test
 
 R = s.RESERVE
 TRADER = "5TraderTraderTraderTraderTraderTraderTraderTrad"
@@ -613,3 +613,20 @@ class NoRawLeak(_Base):
                 mock.patch.object(s, "fetch_snapshot", side_effect=RuntimeError("stop")):
             s.main()
         self.assertTrue(s._raw["dir"].startswith(_TMP_RAW))
+
+
+class RunName(_Base):
+    def test_ci_tag_and_local_default(self):
+        with mock.patch.dict(s.os.environ, {"RAW_RUN_ID": "gh123-2"}):
+            self.assertRegex(s.raw_run_name(), r"^\d{8}T\d{6}Z_gh123-2$")
+        with mock.patch.dict(s.os.environ, {}, clear=True):
+            self.assertTrue(s.raw_run_name().endswith("_local"))
+        with mock.patch.dict(s.os.environ, {"RAW_RUN_ID": "../x y"}):
+            self.assertTrue(s.raw_run_name().endswith("_x-y"))  # path-safe
+
+    def test_envelope_carries_run(self):
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        s._raw.update(dir=d, n=0, run="20261124T000000Z_gh1-1")
+        s.raw_save("taostats", "https://x/v1/price", {}, {"data": []})
+        with s.gzip.open(os.path.join(d, os.listdir(d)[0]), "rt") as fh:
+            self.assertEqual(json.load(fh)["run"], "20261124T000000Z_gh1-1")
