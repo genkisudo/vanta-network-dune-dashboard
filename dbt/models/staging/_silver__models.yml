@@ -1,0 +1,92 @@
+version: 2
+
+# Silver: cleaned, typed, deduplicated. Every run is kept (run_id); gold picks the newest run.
+# Tests guard each model's grain (unique), its keys (not_null) and closed value sets (accepted_values).
+
+models:
+  - name: stg_taostats__pools
+    description: Latest SN8 pool state, one row per run. TAO/alpha units (rao ÷ 1e9).
+    data_tests:
+      - unique: {column_name: run_id}
+    columns:
+      - {name: run_id, data_tests: [not_null]}
+      - {name: block_number, data_tests: [not_null]}
+      - {name: alpha_price_tao, description: TAO per alpha (not USD), data_tests: [not_null]}
+
+  - name: stg_taostats__pools_aggregate
+    description: 24h SN8 market aggregates, one row per run.
+    data_tests:
+      - unique: {column_name: run_id}
+
+  - name: stg_taostats__pool_history
+    description: Daily SN8 pool snapshots, every run's full history, one row per run and block.
+    data_tests:
+      - unique: {column_name: "run_id || '|' || block_number"}
+    columns:
+      - {name: ts, data_tests: [not_null]}
+      - {name: block_number, data_tests: [not_null]}
+
+  - name: stg_taostats__burns
+    description: Every SN8 burn_alpha call. Newest burns seed + all raw burn pages, one row per burn_key. Not per run.
+    columns:
+      - {name: burn_key, description: "block|extrinsic_id|hotkey|coldkey|amount (as sync_dune.burn_key)", data_tests: [unique, not_null]}
+      - {name: alpha_burned, data_tests: [not_null]}
+
+  - name: stg_taostats__stake_events
+    description: SN8 stake events of the reserve and buyback wallets (queried_wallet), one row per run and event_id.
+    data_tests:
+      - unique: {column_name: "run_id || '|' || event_id"}
+    columns:
+      - {name: event_id, data_tests: [not_null]}
+      - {name: queried_wallet, data_tests: [not_null]}
+      - name: action
+        data_tests:
+          - accepted_values: {arguments: {values: [stake, unstake]}}
+
+  - name: stg_taostats__accounts
+    description: Wallet balance header, one row per run and wallet. call_seq pairs it with the next price call.
+    data_tests:
+      - unique: {column_name: "run_id || '|' || address"}
+    columns:
+      - {name: address, data_tests: [not_null]}
+
+  - name: stg_taostats__account_alpha_balances
+    description: Alpha held per run, wallet, subnet and hotkey (from the account's alpha_balances).
+    columns:
+      - {name: netuid, data_tests: [not_null]}
+      - {name: alpha, data_tests: [not_null]}
+
+  - name: stg_taostats__price
+    description: TAO/USD price calls, two per run (after each account call).
+    data_tests:
+      - unique: {column_name: "run_id || '|' || call_seq"}
+    columns:
+      - {name: price_usd, data_tests: [not_null]}
+
+  - name: stg_vanta__payout_totals
+    description: Vanta lifetime totals over all rails (verify.json), one row per run.
+    data_tests:
+      - unique: {column_name: run_id}
+    columns:
+      - {name: paid_to_date_usd, data_tests: [not_null]}
+
+  - name: stg_vanta__payouts
+    description: Vanta payout ledger (payouts.csv), every row and status, typed; deduplicated within each run.
+    columns:
+      - {name: ts, data_tests: [not_null]}
+      - {name: amount_usd, data_tests: [not_null]}
+      - name: status
+        data_tests:
+          - accepted_values: {arguments: {values: [onchain, reference, withheld]}, config: {severity: warn}}
+
+  - name: stg_validator__network_snapshot
+    description: Total traders + 30-day volume (computed in Python, positions never stored), one row per run.
+    data_tests:
+      - unique: {column_name: run_id}
+    columns:
+      - {name: total_traders, data_tests: [not_null]}
+
+  - name: stg_history__daily
+    description: vanta_daily_history rows; is_latest_of_day marks the row that counts for each UTC day.
+    columns:
+      - {name: synced_at, data_tests: [unique, not_null]}
