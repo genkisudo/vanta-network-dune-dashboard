@@ -558,3 +558,28 @@ class RawLanding(unittest.TestCase):
     def test_write_error_never_raises(self):
         s._raw.update(dir="/dev/null/nope", n=0)
         s.raw_save("vanta", "https://x/verify.json", None, "{}")  # no exception
+
+    def test_csv_body_gets_its_own_file(self):
+        s._raw.update(dir=self.d, n=0)
+        s.raw_save("vanta", "https://x/verify/payouts.csv", None, "a,b\r\n1,2\r\n")
+        self.assertEqual(self.files(), ["001_vanta_verify_payouts_csv.csv.gz", "001_vanta_verify_payouts_csv.json.gz"])
+        with s.gzip.open(os.path.join(self.d, "001_vanta_verify_payouts_csv.csv.gz"), "rt", newline="") as fh:
+            self.assertEqual(fh.read(), "a,b\r\n1,2\r\n")  # byte-for-byte
+        with s.gzip.open(os.path.join(self.d, "001_vanta_verify_payouts_csv.json.gz"), "rt") as fh:
+            env = json.load(fh)
+        self.assertEqual(env["body_file"], "001_vanta_verify_payouts_csv.csv.gz")
+        self.assertIsNone(env["body"])
+
+    def test_verify_json_stored_parsed(self):
+        s._raw.update(dir=self.d, n=0)
+        r = Resp(200); r.text = '{"ok": true}'
+        with mock.patch.object(s.requests, "get", return_value=r):
+            s.verify_get("https://x/verify.json")
+        [f] = self.files()
+        with s.gzip.open(os.path.join(self.d, f), "rt") as fh:
+            self.assertEqual(json.load(fh)["body"], {"ok": True})
+
+    def test_derived_network_row_saved(self):
+        s._raw.update(dir=self.d, n=0)
+        s.raw_save("derived", "derived://vanta_network_snapshot", None, [{"total_traders": 5}])
+        self.assertEqual(self.files(), ["001_derived_vanta_network_snapshot.json.gz"])

@@ -108,6 +108,8 @@ _raw = {"dir": None, "n": 0}  # set by main(); None (tests, imports) = don't sav
 
 def raw_save(source, url, params, body):
     """Save one untouched API response as raw_out/<run>/<NNN>_<source>_<path>.json.gz (envelope + body).
+    A text body (payouts.csv) is written byte-for-byte to its own <NNN>_<source>_<path>.<ext>.gz, so DuckDB can
+    read_csv it directly, and the envelope names it in `body_file`.
     Never raises: losing a raw copy must not fail the sync. Keys are in headers, never in url/params."""
     if not _raw["dir"] or any(url.endswith(x) or x + "?" in url for x in RAW_SKIP):
         return
@@ -115,9 +117,15 @@ def raw_save(source, url, params, body):
         _raw["n"] += 1
         slug = re.sub(r"[^A-Za-z0-9]+", "_", url.split("://")[-1].split("/", 1)[-1]).strip("_")[:80]
         os.makedirs(_raw["dir"], exist_ok=True)
+        stem = f"{_raw['n']:03d}_{source}_{slug}"
         env = {"source": source, "url": url, "params": params or {}, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "body": body}
-        with gzip.open(os.path.join(_raw["dir"], f"{_raw['n']:03d}_{source}_{slug}.json.gz"), "wt", encoding="utf-8") as f:
-            json.dump(env, f)
+        if isinstance(body, str):
+            ext = url.rsplit(".", 1)[-1].lower() if "." in url.rsplit("/", 1)[-1] else "txt"
+            env["body"], env["body_file"] = None, f"{stem}.{ext}.gz"
+            with gzip.open(os.path.join(_raw["dir"], env["body_file"]), "wt", encoding="utf-8", newline="") as f:
+                f.write(body)
+        with gzip.open(os.path.join(_raw["dir"], stem + ".json.gz"), "wt", encoding="utf-8") as f:
+            json.dump(env, f, default=str)
     except Exception as e:
         log.warning("raw copy of %s not saved: %s", url, e)
 
@@ -273,7 +281,11 @@ def verify_get(url):
         time.sleep(15 * (attempt + 1))
     if r.status_code != 200:
         raise RuntimeError(f"{url} -> HTTP {r.status_code}: {r.text[:300]}")
-    raw_save("vanta", url, None, r.text)  # verify.json / payouts.csv stored as text, byte-for-byte
+    try:
+        body = json.loads(r.text) if url.endswith(".json") else r.text  # verify.json as JSON, payouts.csv as its own file
+    except ValueError:
+        body = r.text
+    raw_save("vanta", url, None, body)
     return r
 
 
@@ -395,6 +407,8 @@ def fetch_network_snapshot():
         return None
     try:
         rows = network_snapshot(validator("/collateral/"), validator("/miner-positions", {"tier": 0}), time.time() * 1000)
+        # positions are never stored, so dbt can't rebuild this table: land the aggregate row (before the checks below)
+        raw_save("derived", "derived://vanta_network_snapshot", None, rows)
     except Exception as e:
         log.warning("validator API failed, skipping vanta_network_snapshot (last good data kept): %s", e)
         write_step_summary(f"validator API failed: {e}")
