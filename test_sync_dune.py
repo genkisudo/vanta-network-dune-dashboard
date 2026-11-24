@@ -518,3 +518,43 @@ class Network(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RawLanding(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.addCleanup(s._raw.update, {"dir": None, "n": 0})
+
+    def files(self):
+        return sorted(os.listdir(self.d)) if os.path.isdir(self.d) else []
+
+    def test_off_by_default(self):
+        s._raw.update(dir=None, n=0)
+        s.raw_save("taostats", "https://x/v1/a", {}, {"data": []})
+        self.assertEqual(s._raw["n"], 0)
+
+    def test_taostats_response_saved_untouched_without_key(self):
+        s._raw.update(dir=self.d, n=0)
+        body = {"data": [{"price": "0.03"}], "pagination": {}}
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "SECRET"}), mock.patch.object(s, "MIN_GAP", 0), \
+                mock.patch.object(s.requests, "get", return_value=Resp(200, body)):
+            s.taostats("/api/subnet/pools/v1", {"netuid": 8})
+        [f] = self.files()
+        self.assertTrue(f.startswith("001_taostats_api_subnet_pools_v1"))
+        with s.gzip.open(os.path.join(self.d, f), "rt") as fh:
+            raw = fh.read()
+        env = json.loads(raw)
+        self.assertEqual(env["body"], body)
+        self.assertEqual(env["params"], {"netuid": 8})
+        self.assertNotIn("SECRET", raw)
+
+    def test_positions_skipped(self):
+        s._raw.update(dir=self.d, n=0)
+        s.raw_save("validator", "https://v/miner-positions", {"tier": 0}, {"big": 1})
+        s.raw_save("validator", "https://v/collateral/", None, {"ok": 1})
+        self.assertEqual(len(self.files()), 1)
+
+    def test_write_error_never_raises(self):
+        s._raw.update(dir="/dev/null/nope", n=0)
+        s.raw_save("vanta", "https://x/verify.json", None, "{}")  # no exception

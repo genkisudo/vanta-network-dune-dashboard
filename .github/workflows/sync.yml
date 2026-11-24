@@ -39,7 +39,7 @@ jobs:
           HISTORY_APPEND: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}   # only main appends a daily history row
         run: python sync_dune.py
       - name: Google Cloud login (keyless)
-        if: github.ref == 'refs/heads/main' && hashFiles('history_out/*.json') != ''
+        if: always() && github.ref == 'refs/heads/main' && (hashFiles('history_out/*.json') != '' || hashFiles('raw_out/**') != '')
         uses: google-github-actions/auth@v2
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
@@ -50,6 +50,15 @@ jobs:
         run: |
           for f in history_out/*.json; do
             n=$(basename "$f"); gcloud storage cp "$f" "gs://${{ vars.GCS_BUCKET }}/vanta/daily/${n:0:4}/${n:5:2}/$n"
+          done
+      - name: Copy raw API responses to Cloud Storage
+        # also on failed runs (useful for debugging); never fails the job: raw landing is a side copy
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('raw_out/**') != ''
+        continue-on-error: true
+        # gs://<bucket>/vanta/raw/YYYY/MM/DD/<run>/NNN_<source>_<path>.json.gz, new objects only
+        run: |
+          for d in raw_out/*/; do
+            r=$(basename "$d"); gcloud storage cp -r "$d" "gs://${{ vars.GCS_BUCKET }}/vanta/raw/${r:0:4}/${r:4:2}/${r:6:2}/"
           done
       - name: Upload log
         if: always()

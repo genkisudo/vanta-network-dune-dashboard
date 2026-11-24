@@ -21,10 +21,12 @@ Daily history (append-only, only with HISTORY_APPEND=1, i.e. the daily job on ma
   <ns>.vanta_daily_history        1 row per run: SN8 price, reserve, treasury, payouts, traders, volume. Never cleared;
                                   the row is also saved to history_out/ and copied to Cloud Storage by the workflow.
                                   Rebuild from a bucket copy: python3 sync_dune.py --rebuild-history <folder>
+Raw landing: every API response of a run is saved untouched to raw_out/<run>/ (gzipped JSON envelopes; validator
+  positions excluded). The workflow copies them to Cloud Storage; the future DuckDB/dbt models read them. No extra calls.
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
 including DUNE_NAMESPACE and DUNE_PRIVATE).
 """
-import calendar, csv, io, json, logging, os, sys, time
+import calendar, csv, gzip, io, json, logging, os, re, sys, time
 from decimal import Decimal
 import requests
 
@@ -36,6 +38,8 @@ STATE = os.path.join(HERE, "state", "sn8_burns.json")
 LOG = os.path.join(HERE, "sync.log")
 HISTORY_OUT = os.path.join(HERE, "history_out")  # this run's history row; the workflow copies it to Cloud Storage
 HISTORY_TABLE = "vanta_daily_history"
+RAW_OUT = os.path.join(HERE, "raw_out")  # untouched API responses of this run; the workflow copies them to Cloud Storage
+RAW_SKIP = ("/miner-positions",)         # per-trader positions (~1 GB parsed): never stored, aggregates only
 MIN_GAP = 13.0          # seconds between Taostats calls (~4.6/min, under the ~5/min limit)
 MAX_429_RETRIES = 4
 OVERLAP_BLOCKS = 600    # re-fetch the last ~2h of burns each run to catch late indexing
@@ -99,6 +103,25 @@ def ts(x):  # '2026-11-02T16:04:00.000Z' -> '2026-11-02T16:04:00Z'
     return x.split(".")[0].rstrip("Z") + "Z"
 
 
+_raw = {"dir": None, "n": 0}  # set by main(); None (tests, imports) = don't save
+
+
+def raw_save(source, url, params, body):
+    """Save one untouched API response as raw_out/<run>/<NNN>_<source>_<path>.json.gz (envelope + body).
+    Never raises: losing a raw copy must not fail the sync. Keys are in headers, never in url/params."""
+    if not _raw["dir"] or any(url.endswith(x) or x + "?" in url for x in RAW_SKIP):
+        return
+    try:
+        _raw["n"] += 1
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", url.split("://")[-1].split("/", 1)[-1]).strip("_")[:80]
+        os.makedirs(_raw["dir"], exist_ok=True)
+        env = {"source": source, "url": url, "params": params or {}, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "body": body}
+        with gzip.open(os.path.join(_raw["dir"], f"{_raw['n']:03d}_{source}_{slug}.json.gz"), "wt", encoding="utf-8") as f:
+            json.dump(env, f)
+    except Exception as e:
+        log.warning("raw copy of %s not saved: %s", url, e)
+
+
 def taostats(path, params):
     key = os.environ["TAOSTATS_API_KEY"]
     for attempt in range(MAX_429_RETRIES + 1):
@@ -121,7 +144,9 @@ def taostats(path, params):
             continue
         if r.status_code != 200:
             raise RuntimeError(f"Taostats {path} -> HTTP {r.status_code}: {r.text[:300]}")
-        return r.json()
+        j = r.json()
+        raw_save("taostats", BASE + path, params, j)
+        return j
     raise RuntimeError(f"Taostats {path}: still rate limited after {MAX_429_RETRIES} retries")
 
 
@@ -248,6 +273,7 @@ def verify_get(url):
         time.sleep(15 * (attempt + 1))
     if r.status_code != 200:
         raise RuntimeError(f"{url} -> HTTP {r.status_code}: {r.text[:300]}")
+    raw_save("vanta", url, None, r.text)  # verify.json / payouts.csv stored as text, byte-for-byte
     return r
 
 
@@ -322,7 +348,9 @@ def validator(path, params=None):
                 raise RuntimeError(f"validator {path}: {e}") from e
         else:
             if r.status_code == 200:
-                return r.json()
+                j = r.json()
+                raw_save("validator", base + path, params, j)
+                return j
             if (r.status_code != 429 and r.status_code < 500) or attempt == 2:
                 raise RuntimeError(f"validator {path} -> HTTP {r.status_code}: {r.text[:200]}")
         log.warning("validator %s failed, retrying in 30s", path)
@@ -518,6 +546,7 @@ def main():
         return 0
     t0 = time.time()
     full = "--full" in sys.argv
+    _raw["dir"] = os.path.join(RAW_OUT, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
     log.info("=== SN8 sync start (namespace=%s private=%s full=%s)", NS, PRIVATE, full)
     try:
         snap = fetch_snapshot()
@@ -557,7 +586,8 @@ def main():
     except Exception as e:
         log.exception("sync FAILED: %s", e)
         return 1
-    log.info("=== SN8 sync OK in %.0fs, %d Taostats calls, tables: %s", time.time() - t0, stats["taostats_calls"], ", ".join(names))
+    log.info("=== SN8 sync OK in %.0fs, %d Taostats calls, %d raw responses saved, tables: %s",
+             time.time() - t0, stats["taostats_calls"], _raw["n"], ", ".join(names))
     return 0
 
 
