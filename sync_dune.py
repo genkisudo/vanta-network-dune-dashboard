@@ -8,7 +8,8 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.taostats_sn8_pool_history  daily pool snapshots
   <ns>.taostats_sn8_snapshot      1 row: latest pool + 24h market aggregates
   <ns>.taostats_sn8_alpha_burns   every SN8 burn_alpha call (cached locally, fetched incrementally)
-  <ns>.vanta_payouts              Vanta's official on-chain trader payouts (USD) since PAYOUTS_SINCE, from VERIFY_URL
+  <ns>.vanta_payouts              Vanta's official on-chain trader payouts (USD) since PAYOUTS_SINCE, from PAYOUTS_CSV_URL
+  <ns>.vanta_payout_totals        1 row: Vanta's lifetime payout total over all rails incl. bank (Stripe), from VERIFY_URL
   <ns>.vanta_reserve_outflows     SN8 alpha transfers out of the reserve wallet since PAYOUTS_SINCE, internal wallets
                                   excluded. Treasury movements, NOT trader payouts (those are mostly USDC on Base).
   <ns>.vanta_reserve_snapshot     1 row: current reserve balance (alpha, TAO, USD)
@@ -19,7 +20,7 @@ Tables (full-replace each run, so reruns never duplicate):
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
 including DUNE_NAMESPACE and DUNE_PRIVATE).
 """
-import calendar, json, logging, os, sys, time
+import calendar, csv, io, json, logging, os, sys, time
 from decimal import Decimal
 import requests
 
@@ -45,7 +46,8 @@ INTERNAL = {                                                    # transfers to t
 # Labelled, still counted as payouts (pending confirmation from the Vanta team, 2026-11-21):
 DISTRIBUTION = "5FX6TJDEeJ2yYfC7uhaVDE6tBo6aAGNhfpHkeCJHFH5oEhk2"  # primary Vanta Trading alpha distribution wallet
 PAYOUTS_SINCE = "2026-06-01"
-VERIFY_URL = "https://www.vantatrading.io/verify.json"  # Vanta's public payout ledger (crypto rail), no key needed
+VERIFY_URL = "https://www.vantatrading.io/verify.json"  # Vanta's public totals (all rails incl. bank/Stripe), no key needed
+PAYOUTS_CSV_URL = "https://www.vantatrading.io/verify/payouts.csv"  # per-payout ledger (verify.json dropped its rows on 2026-11-24)
 VERIFY_RETRIES = 3      # retries on network errors / 429 / 5xx, backoff 15s, 30s, 45s
 VALIDATOR_URL = "https://validator.mainnet.vantatrading.io"  # override with env VALIDATOR_URL; see docs/validator_api.md
 DAY_MS = 86_400_000
@@ -224,32 +226,51 @@ def fetch_buyback():
     return sorted({(r["extrinsic_id"], r["hotkey"], r["direction"]): r for r in out}.values(), key=lambda r: (r["block_number"], r["extrinsic_id"] or ""))
 
 
-def fetch_vanta_payouts():
-    for attempt in range(VERIFY_RETRIES + 1):  # single source of the dashboard's payouts: retry blips
+def verify_get(url):
+    """GET a Vanta public ledger URL, retrying network errors, 429 and 5xx (the dashboard's only payout source)."""
+    for attempt in range(VERIFY_RETRIES + 1):
         try:
-            r = requests.get(VERIFY_URL, headers={"accept": "application/json"}, timeout=60)
+            r = requests.get(url, timeout=60)
         except requests.RequestException as e:
             if attempt == VERIFY_RETRIES:
-                raise RuntimeError(f"{VERIFY_URL}: {e}") from e
-            log.warning("%s: %s, retrying in %ds", VERIFY_URL, e, 15 * (attempt + 1))
+                raise RuntimeError(f"{url}: {e}") from e
+            log.warning("%s: %s, retrying in %ds", url, e, 15 * (attempt + 1))
         else:
             if r.status_code != 429 and r.status_code < 500 or attempt == VERIFY_RETRIES:
                 break
-            log.warning("%s -> HTTP %s, retrying in %ds", VERIFY_URL, r.status_code, 15 * (attempt + 1))
+            log.warning("%s -> HTTP %s, retrying in %ds", url, r.status_code, 15 * (attempt + 1))
         time.sleep(15 * (attempt + 1))
     if r.status_code != 200:
-        raise RuntimeError(f"{VERIFY_URL} -> HTTP {r.status_code}: {r.text[:300]}")
-    j = r.json()
-    if not j.get("ok"):
-        raise RuntimeError(f"{VERIFY_URL}: ok=false")
+        raise RuntimeError(f"{url} -> HTTP {r.status_code}: {r.text[:300]}")
+    return r
+
+
+def fetch_vanta_payouts():
+    rows = csv.DictReader(io.StringIO(verify_get(PAYOUTS_CSV_URL).text))
     out = [{
-        "ts": ts(d["date_paid"]), "amount_usd": num(d["amount_usd"]), "network": d.get("network"),
-        "asset": d.get("asset"), "tx_hash": d["tx_hash"], "explorer_url": d.get("explorer_url"),
-        "subaccount_id": d.get("subaccount_id"), "subaccount_url": d.get("subaccount_url"),
-    } for d in j.get("payouts") or []
+        "ts": ts(d["date_paid"]), "amount_usd": num(d["amount_usd"]), "network": d.get("network") or None,
+        "asset": d.get("asset") or None, "tx_hash": d["tx_hash"], "explorer_url": d.get("explorer_url") or None,
+        "subaccount_id": d.get("subaccount_id") or None, "subaccount_url": d.get("subaccount_url") or None,
+    } for d in rows
         # on-chain only: 'reference'/'withheld' rows have no tx hash and can't be verified
         if d.get("status") == "onchain" and d.get("tx_hash") and d["date_paid"][:10] >= PAYOUTS_SINCE]
     return sorted({(r["tx_hash"], r["subaccount_id"], r["amount_usd"], r["ts"]): r for r in out}.values(), key=lambda r: r["ts"])  # one tx can pay several subaccounts
+
+
+def fetch_payout_totals():
+    """Vanta's official lifetime totals over all rails: on-chain crypto + bank (Stripe, not chain-verifiable)."""
+    j = verify_get(VERIFY_URL).json()
+    if not j.get("ok"):
+        raise RuntimeError(f"{VERIFY_URL}: ok=false")
+    c, rails = j.get("counters") or {}, {r.get("rail"): r.get("rewards") for r in j.get("rails") or []}
+    return [{
+        "paid_to_date_usd": num(c.get("paid_to_date_usd")), "rewards": c.get("rewards"),
+        "verifiable_rewards": c.get("verifiable_rewards"), "crypto_rewards": rails.get("crypto"),
+        "bank_rewards": rails.get("bank"), "traders_paid": c.get("traders_paid"),
+        "paying_since": ts(c["paying_since"]) if c.get("paying_since") else None,
+        "generated_at": ts(j["generated_at"]) if j.get("generated_at") else None,
+        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }]
 
 
 def fetch_reserve():
@@ -406,6 +427,9 @@ PAYOUT_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrin
                  col("hotkey", V), col("alpha", D, False), col("tao_value", D), col("usd_value", D), col("alpha_price_tao", D)]
 VPAYOUT_SCHEMA = [col("ts", T, False), col("amount_usd", D, False), col("network", V), col("asset", V),
                   col("tx_hash", V, False), col("explorer_url", V), col("subaccount_id", V), col("subaccount_url", V)]
+TOTALS_SCHEMA = [col("paid_to_date_usd", D, False), col("rewards", I), col("verifiable_rewards", I), col("crypto_rewards", I),
+                 col("bank_rewards", I), col("traders_paid", I), col("paying_since", T), col("generated_at", T),
+                 col("synced_at", T, False)]
 NETWORK_SCHEMA = [col("total_traders", I, False), col("volume_30d_usd", D, False), col("volume_window_start", T),
                   col("volume_window_end", T), col("data_lag_hours", D), col("synced_at", T, False)]
 BUYBACK_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("direction", V, False),
@@ -433,6 +457,7 @@ def main():
         hist = fetch_pool_history()
         burns = fetch_burns(full)
         payouts = fetch_vanta_payouts()
+        totals = fetch_payout_totals()
         outflows = fetch_outflows()
         reserve = fetch_reserve()
         buyback = fetch_buyback()
@@ -444,13 +469,15 @@ def main():
         log.info("fetched: snapshot=%d pool_history=%d (%s..%s) burns=%d (%s..%s)", len(snap), len(hist),
                  hist[0]["ts"] if hist else None, hist[-1]["ts"] if hist else None, len(burns),
                  burns[0]["ts"] if burns else None, burns[-1]["ts"] if burns else None)
-        if not hist or not burns or not payouts or not outflows or not reserve[0]["alpha_balance"] or not buyback or not treasury[0]["total_tao"]:
+        if not hist or not burns or not payouts or not outflows or not reserve[0]["alpha_balance"] or not buyback or not treasury[0]["total_tao"] \
+                or not totals[0]["paid_to_date_usd"]:
             raise RuntimeError("empty dataset from Taostats; refusing to clear Dune tables")
         names = [
             replace_table("taostats_sn8_snapshot", "SN8 Vanta latest pool + 24h market (Taostats). TAO units.", SNAP_SCHEMA, snap),
             replace_table("taostats_sn8_pool_history", "SN8 Vanta daily alpha pool snapshots (Taostats). TAO/alpha units.", POOL_SCHEMA, hist),
             replace_table("taostats_sn8_alpha_burns", "SN8 Vanta burn_alpha calls (Taostats /v1/subnets/burns). alpha units.", BURN_SCHEMA, burns),
-            replace_table("vanta_payouts", f"Vanta Trading official on-chain trader payouts in USD since {PAYOUTS_SINCE} (USDC on Base + SN8 on Bittensor), from {VERIFY_URL}.", VPAYOUT_SCHEMA, payouts),
+            replace_table("vanta_payouts", f"Vanta Trading official on-chain trader payouts in USD since {PAYOUTS_SINCE} (USDC on Base + SN8 on Bittensor), from {PAYOUTS_CSV_URL}.", VPAYOUT_SCHEMA, payouts),
+            replace_table("vanta_payout_totals", f"Vanta Trading official lifetime payout totals, all rails: on-chain crypto + bank (Stripe, not chain-verifiable), from {VERIFY_URL}.", TOTALS_SCHEMA, totals),
             replace_table("vanta_reserve_outflows", f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events). Treasury movements, not trader payouts.", PAYOUT_SCHEMA, outflows),
             replace_table("vanta_buyback_events", f"SN8 stake events of the Vanta buyback wallet {BUYBACK} (Taostats stake-events): buys, transfers in/out. usd_value at settlement.", BUYBACK_SCHEMA, buyback),
             replace_table("vanta_reserve_snapshot", "Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA, reserve),

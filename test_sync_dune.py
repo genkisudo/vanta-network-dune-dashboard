@@ -77,18 +77,27 @@ class Outflows(unittest.TestCase):
         self.assertEqual(len(out), 2)
 
 
+HEADER = "date_paid,amount_usd,status,network,asset,tx_hash,explorer_url,subaccount_id,subaccount_url\n"
+
+
+def csv_resp(*rows, code=200):
+    r = Resp(code)
+    r.text = HEADER + "".join(",".join(x) + "\n" for x in rows)
+    return r
+
+
 class VantaPayouts(unittest.TestCase):
-    def fetch(self, body, code=200):
-        with mock.patch.object(s.requests, "get", return_value=Resp(code, body)), mock.patch.object(s.time, "sleep"):
+    def fetch(self, resp):
+        with mock.patch.object(s.requests, "get", return_value=resp), mock.patch.object(s.time, "sleep"):
             return s.fetch_vanta_payouts()
 
     def test_retries_transient_errors(self):
-        ok = Resp(200, {"ok": True, "payouts": []})
         err = s.requests.ConnectionError("boom")
-        with mock.patch.object(s.requests, "get", side_effect=[err, Resp(503), ok]) as g, \
+        with mock.patch.object(s.requests, "get", side_effect=[err, Resp(503), csv_resp()]) as g, \
                 mock.patch.object(s.time, "sleep") as sl:
             self.assertEqual(s.fetch_vanta_payouts(), [])
         self.assertEqual(g.call_count, 3)
+        self.assertEqual(g.call_args.args[0], s.PAYOUTS_CSV_URL)
         self.assertEqual([c.args[0] for c in sl.call_args_list], [15, 30])
 
     def test_no_retry_on_4xx_and_gives_up(self):
@@ -101,25 +110,44 @@ class VantaPayouts(unittest.TestCase):
         self.assertEqual(g.call_count, s.VERIFY_RETRIES + 1)
 
     def test_onchain_since_only(self):
-        row = lambda d, st, tx, usd=10.0: {"date_paid": d, "amount_usd": usd, "status": st, "network": "Base",
-                                           "asset": "USDC", "tx_hash": tx, "subaccount_id": "1"}
-        out = self.fetch({"ok": True, "payouts": [
-            row("2026-11-19T23:13:30.410Z", "onchain", "0xb", 2.95),
-            row("2026-08-24T10:00:00.000Z", "onchain", "0xa", 100111.47),
-            row("2026-11-11T00:00:00.000Z", "reference", None),      # no tx hash
-            row("2026-06-23T00:00:00.000Z", "withheld", None),
-            row("2026-05-31T23:59:59.000Z", "onchain", "0xold"),     # before PAYOUTS_SINCE
-            row("2026-11-19T23:13:30.410Z", "onchain", "0xb", 2.95),  # duplicate tx
-        ]})
+        row = lambda d, st, tx, usd="10": (d, usd, st, "Base", "USDC", tx, "", "1", "")
+        out = self.fetch(csv_resp(
+            row("2026-11-19T23:13:30.410Z", "onchain", "0xb", "2.95"),
+            row("2026-08-24T10:00:00.000Z", "onchain", "0xa", "100111.47"),
+            row("2026-11-11T00:00:00.000Z", "reference", ""),      # no tx hash
+            row("2026-06-23T00:00:00.000Z", "withheld", ""),
+            row("2026-05-31T23:59:59.000Z", "onchain", "0xold"),   # before PAYOUTS_SINCE
+            row("2026-11-19T23:13:30.410Z", "onchain", "0xb", "2.95"),  # duplicate tx
+        ))
         self.assertEqual([r["tx_hash"] for r in out], ["0xa", "0xb"])
         self.assertEqual(out[1]["ts"], "2026-11-19T23:13:30Z")
         self.assertEqual(out[0]["amount_usd"], 100111.47)
+        self.assertIsNone(out[0]["explorer_url"])  # empty CSV cell -> NULL
 
-    def test_not_ok_or_http_error_raises(self):
+    def test_http_error_raises(self):
+        with mock.patch.object(s.time, "sleep"), self.assertRaises(RuntimeError):
+            self.fetch(Resp(503))
+
+
+class PayoutTotals(unittest.TestCase):
+    def fetch(self, body, code=200):
+        with mock.patch.object(s.requests, "get", return_value=Resp(code, body)) as g, mock.patch.object(s.time, "sleep"):
+            out = s.fetch_payout_totals()
+        self.assertEqual(g.call_args.args[0], s.VERIFY_URL)
+        return out
+
+    def test_counters_and_rails(self):
+        out = self.fetch({"ok": True, "generated_at": "2026-11-24T10:08:53.840Z",
+                          "counters": {"paid_to_date_usd": 1216168.24, "rewards": 492, "verifiable_rewards": 352,
+                                       "traders_paid": 175, "paying_since": "2026-04-07T18:04:19.000Z"},
+                          "rails": [{"rail": "crypto", "rewards": 361}, {"rail": "bank", "rewards": 136}]})
+        self.assertEqual(out[0]["paid_to_date_usd"], 1216168.24)
+        self.assertEqual((out[0]["crypto_rewards"], out[0]["bank_rewards"]), (361, 136))
+        self.assertEqual(out[0]["paying_since"], "2026-04-07T18:04:19Z")
+
+    def test_not_ok_raises(self):
         with self.assertRaises(RuntimeError):
-            self.fetch({"ok": False, "payouts": []})
-        with self.assertRaises(RuntimeError):
-            self.fetch({}, 503)
+            self.fetch({"ok": False})
 
 
 class Reserve(unittest.TestCase):
@@ -228,6 +256,9 @@ class RateLimit(unittest.TestCase):
         self.assertEqual(t.call_args_list[1].args[1], {"a": 1, "page": 2, "limit": 200})
 
 
+TOTALS = [{"paid_to_date_usd": 1.0}]
+
+
 class SafetyCheck(unittest.TestCase):
     def test_empty_payouts_never_touch_dune(self):
         rows = [{"ts": "t", "block_number": 1}]
@@ -237,6 +268,7 @@ class SafetyCheck(unittest.TestCase):
                 mock.patch.object(s, "fetch_pool_history", return_value=rows), \
                 mock.patch.object(s, "fetch_burns", return_value=rows), \
                 mock.patch.object(s, "fetch_vanta_payouts", return_value=[]), \
+                mock.patch.object(s, "fetch_payout_totals", return_value=TOTALS), \
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
@@ -254,10 +286,29 @@ class SafetyCheck(unittest.TestCase):
                 mock.patch.object(s, "fetch_pool_history", return_value=rows), \
                 mock.patch.object(s, "fetch_burns", return_value=rows), \
                 mock.patch.object(s, "fetch_vanta_payouts", return_value=[{"amount_usd": 1.0, "ts": "t"}]), \
+                mock.patch.object(s, "fetch_payout_totals", return_value=TOTALS), \
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 0.0, "total_usd": 0.0}]), \
+                mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
+                mock.patch.object(s, "dune") as d:
+            self.assertEqual(s.main(), 1)
+        d.assert_not_called()
+
+    def test_zero_totals_never_touch_dune(self):
+        rows = [{"ts": "t", "block_number": 1}]
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "fetch_snapshot", return_value=rows), \
+                mock.patch.object(s, "fetch_pool_history", return_value=rows), \
+                mock.patch.object(s, "fetch_burns", return_value=rows), \
+                mock.patch.object(s, "fetch_vanta_payouts", return_value=[{"amount_usd": 1.0, "ts": "t"}]), \
+                mock.patch.object(s, "fetch_payout_totals", return_value=[{"paid_to_date_usd": None}]), \
+                mock.patch.object(s, "fetch_outflows", return_value=rows), \
+                mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_buyback", return_value=rows), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)
@@ -271,6 +322,7 @@ class SafetyCheck(unittest.TestCase):
                 mock.patch.object(s, "fetch_pool_history", return_value=rows), \
                 mock.patch.object(s, "fetch_burns", return_value=rows), \
                 mock.patch.object(s, "fetch_vanta_payouts", return_value=[{"amount_usd": 1.0, "ts": "t"}]), \
+                mock.patch.object(s, "fetch_payout_totals", return_value=TOTALS), \
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
@@ -278,7 +330,7 @@ class SafetyCheck(unittest.TestCase):
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
             self.assertEqual(s.main(), 0)
-        self.assertEqual(rep.call_count, 8)
+        self.assertEqual(rep.call_count, 9)
         self.assertNotIn("vanta_network_snapshot", [c.args[0] for c in rep.call_args_list])
 
 

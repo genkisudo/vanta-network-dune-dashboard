@@ -19,7 +19,7 @@
       }
     },
     {
-      "text": "# Vanta Trading payouts & on-chain reserve\nOn-chain trader payouts since 2026-06-01 from Vanta's public ledger (vantatrading.io/verify.json): USDC on Base and SN8 on Bittensor. Bank payouts are not included. Reserve = SN8 alpha in the reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha x pool price x TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`. Treasury reserve = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets, valued at pool prices x TAO/USD, Taostats); it is separate from the on-chain reserve. Network totals (traders incl. eliminated, 30-day trading volume) come from the Vanta validator API, with a ~24 h data delay on volume. Synced daily by sync_dune.py.",
+      "text": "# Vanta Trading payouts & on-chain reserve\n**Total Payouts** is Vanta's official lifetime total since April 2026, on-chain and bank (Stripe) withdrawals combined (vantatrading.io/verify.json). **Onchain Payouts** counts only payouts verifiable on-chain since 2026-06-01, from Vanta's public ledger (vantatrading.io/verify/payouts.csv): USDC on Base and SN8 on Bittensor; bank withdrawals excluded. Reserve = SN8 alpha in the reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha x pool price x TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`. Treasury reserve = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets, valued at pool prices x TAO/USD, Taostats); it is separate from the on-chain reserve. Network totals (traders incl. eliminated, 30-day trading volume) come from the Vanta validator API, with a ~24 h data delay on volume. Synced daily by sync_dune.py.",
       "position": {
         "row": 6,
         "col": 0,
@@ -30,7 +30,7 @@
   ],
   "visualization_widgets": [
     {
-      "query": "tile_total_paid",
+      "query": "tile_total_paid_all",
       "position": {
         "row": 8,
         "col": 0,
@@ -39,7 +39,7 @@
       }
     },
     {
-      "query": "tile_reserve",
+      "query": "tile_total_paid",
       "position": {
         "row": 8,
         "col": 2,
@@ -48,7 +48,7 @@
       }
     },
     {
-      "query": "tile_traders",
+      "query": "tile_reserve",
       "position": {
         "row": 8,
         "col": 4,
@@ -57,7 +57,7 @@
       }
     },
     {
-      "query": "tile_volume",
+      "query": "tile_traders",
       "position": {
         "row": 12,
         "col": 0,
@@ -66,7 +66,7 @@
       }
     },
     {
-      "query": "tile_buyback_deployed",
+      "query": "tile_volume",
       "position": {
         "row": 12,
         "col": 2,

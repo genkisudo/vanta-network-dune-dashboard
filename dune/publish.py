@@ -36,11 +36,12 @@ PAYOUT_COLS = cols(("ts", "Paid (UTC)"), ("amount_usd", "USD"), ("network", "Net
                    ("subaccount_id", "Subaccount"), ("explorer_url", "Transaction"), ("status", "Status"))
 QUERIES = [  # (key, query name, viz name, viz options)
     ("kpis", "Vanta payouts KPIs + reserve", "Payout KPIs & reserve", cols(
-        ("payouts", "Payouts"), ("subaccounts_paid", "Subaccounts paid"), ("total_usd", "Total paid (USD)"),
+        ("payouts", "Payouts"), ("subaccounts_paid", "Subaccounts paid"), ("total_usd", "On-chain paid (USD)"),
+        ("paid_all_rails_usd", "All payouts incl. bank (USD, lifetime)"), ("payouts_all_rails", "Payouts incl. bank"),
         ("avg_usd", "Average (USD)"), ("median_usd", "Median (USD)"), ("largest_usd", "Largest (USD)"),
         ("last_30d_usd", "Last 30 days (USD)"), ("last_payout", "Last payout (UTC)"), ("reserve_usd", "Reserve (USD)"),
         ("reserve_sn8_alpha", "Reserve SN8 α"), ("reserve_usdc", "Reserve USDC"), ("reserve_as_of", "Reserve as of (UTC)"),
-        hidden=("first_payout", "reserve_sn8_usd", "alpha_price_tao", "tao_usd"))),
+        hidden=("first_payout", "bank_payouts", "paying_since", "reserve_sn8_usd", "alpha_price_tao", "tao_usd"))),
     ("network", "Vanta network: traders + 30-day volume", "Network: traders & 30-day volume", cols(
         ("total_traders", "Total traders (incl. eliminated)"), ("volume_30d_usd_bn", "30-day trading volume ($ billions, USD notional)"),
         ("volume_window_start", "Volume from (UTC)"), ("volume_window_end", "Volume to (UTC)"),
@@ -67,12 +68,13 @@ def counter(col, label, prefix=""):
 
 
 TILES = [  # (key in ids.json, query key it reads, viz name, counter options); reuse the queries above, no new SQL
-    ("tile_total_paid", "kpis", "Total paid", counter("total_usd", "Total paid (on-chain, since 2026-06-01)", "$")),
+    ("tile_total_paid_all", "kpis", "Total Payouts (incl. bank withdrawals)",
+     counter("paid_all_rails_usd", "On-chain + bank (Stripe), lifetime since Apr 2026 · Vanta's official total", "$")),
+    ("tile_total_paid", "kpis", "Onchain Payouts (bank withdrawals excluded)",
+     counter("total_usd", "USDC on Base + SN8 on Bittensor, since Jun 2026 · verifiable on-chain", "$")),
     ("tile_reserve", "kpis", "On-chain reserve", counter("reserve_usd", "On-chain reserve (SN8 + USDC)", "$")),
     ("tile_buyback_received", "buyback", "Lifetime assets received",
      counter("received_usd", "Lifetime assets received (alpha at settle price)", "$")),
-    ("tile_buyback_deployed", "buyback", "Alpha deployed",
-     dict(counter("deployed_alpha", "Alpha deployed (no longer in buyback wallet)"), stringDecimal=2, stringSuffix=" α")),
     ("tile_buyback_deployed_usd", "buyback", "Alpha deployed (USD)",
      counter("deployed_usd", "Alpha deployed, USD at settlement", "$")),
     ("tile_treasury", "treasury", "Treasury reserve",
