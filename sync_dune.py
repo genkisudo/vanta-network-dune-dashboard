@@ -21,10 +21,12 @@ Daily history (append-only, only with HISTORY_APPEND=1, i.e. the daily job on ma
   <ns>.vanta_daily_history        1 row per run: SN8 price, reserve, treasury, payouts, traders, volume. Never cleared;
                                   the row is also saved to history_out/ and copied to Cloud Storage by the workflow.
                                   Rebuild from a bucket copy: python3 sync_dune.py --rebuild-history <folder>
+Raw landing: every API response of a run is saved untouched to raw_out/<run>/ (gzipped JSON envelopes; validator
+  positions excluded). The workflow copies them to Cloud Storage; the future DuckDB/dbt models read them. No extra calls.
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
 including DUNE_NAMESPACE and DUNE_PRIVATE).
 """
-import calendar, csv, io, json, logging, os, sys, time
+import calendar, csv, gzip, io, json, logging, os, re, sys, time
 from decimal import Decimal
 import requests
 
@@ -36,6 +38,8 @@ STATE = os.path.join(HERE, "state", "sn8_burns.json")
 LOG = os.path.join(HERE, "sync.log")
 HISTORY_OUT = os.path.join(HERE, "history_out")  # this run's history row; the workflow copies it to Cloud Storage
 HISTORY_TABLE = "vanta_daily_history"
+RAW_OUT = os.path.join(HERE, "raw_out")  # untouched API responses of this run; the workflow copies them to Cloud Storage
+RAW_SKIP = ("/miner-positions",)         # per-trader positions (~1 GB parsed): never stored, aggregates only
 MIN_GAP = 13.0          # seconds between Taostats calls (~4.6/min, under the ~5/min limit)
 MAX_429_RETRIES = 4
 OVERLAP_BLOCKS = 600    # re-fetch the last ~2h of burns each run to catch late indexing
@@ -99,6 +103,33 @@ def ts(x):  # '2026-11-02T16:04:00.000Z' -> '2026-11-02T16:04:00Z'
     return x.split(".")[0].rstrip("Z") + "Z"
 
 
+_raw = {"dir": None, "n": 0}  # set by main(); None (tests, imports) = don't save
+
+
+def raw_save(source, url, params, body):
+    """Save one untouched API response as raw_out/<run>/<NNN>_<source>_<path>.json.gz (envelope + body).
+    A text body (payouts.csv) is written byte-for-byte to its own <NNN>_<source>_<path>.<ext>.gz, so DuckDB can
+    read_csv it directly, and the envelope names it in `body_file`.
+    Never raises: losing a raw copy must not fail the sync. Keys are in headers, never in url/params."""
+    if not _raw["dir"] or any(url.endswith(x) or x + "?" in url for x in RAW_SKIP):
+        return
+    try:
+        _raw["n"] += 1
+        slug = re.sub(r"[^A-Za-z0-9]+", "_", url.split("://")[-1].split("/", 1)[-1]).strip("_")[:80]
+        os.makedirs(_raw["dir"], exist_ok=True)
+        stem = f"{_raw['n']:03d}_{source}_{slug}"
+        env = {"source": source, "url": url, "params": params or {}, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "body": body}
+        if isinstance(body, str):
+            ext = url.rsplit(".", 1)[-1].lower() if "." in url.rsplit("/", 1)[-1] else "txt"
+            env["body"], env["body_file"] = None, f"{stem}.{ext}.gz"
+            with gzip.open(os.path.join(_raw["dir"], env["body_file"]), "wt", encoding="utf-8", newline="") as f:
+                f.write(body)
+        with gzip.open(os.path.join(_raw["dir"], stem + ".json.gz"), "wt", encoding="utf-8") as f:
+            json.dump(env, f, default=str)
+    except Exception as e:
+        log.warning("raw copy of %s not saved: %s", url, e)
+
+
 def taostats(path, params):
     key = os.environ["TAOSTATS_API_KEY"]
     for attempt in range(MAX_429_RETRIES + 1):
@@ -121,7 +152,9 @@ def taostats(path, params):
             continue
         if r.status_code != 200:
             raise RuntimeError(f"Taostats {path} -> HTTP {r.status_code}: {r.text[:300]}")
-        return r.json()
+        j = r.json()
+        raw_save("taostats", BASE + path, params, j)
+        return j
     raise RuntimeError(f"Taostats {path}: still rate limited after {MAX_429_RETRIES} retries")
 
 
@@ -248,6 +281,11 @@ def verify_get(url):
         time.sleep(15 * (attempt + 1))
     if r.status_code != 200:
         raise RuntimeError(f"{url} -> HTTP {r.status_code}: {r.text[:300]}")
+    try:
+        body = json.loads(r.text) if url.endswith(".json") else r.text  # verify.json as JSON, payouts.csv as its own file
+    except ValueError:
+        body = r.text
+    raw_save("vanta", url, None, body)
     return r
 
 
@@ -322,7 +360,9 @@ def validator(path, params=None):
                 raise RuntimeError(f"validator {path}: {e}") from e
         else:
             if r.status_code == 200:
-                return r.json()
+                j = r.json()
+                raw_save("validator", base + path, params, j)
+                return j
             if (r.status_code != 429 and r.status_code < 500) or attempt == 2:
                 raise RuntimeError(f"validator {path} -> HTTP {r.status_code}: {r.text[:200]}")
         log.warning("validator %s failed, retrying in 30s", path)
@@ -367,6 +407,8 @@ def fetch_network_snapshot():
         return None
     try:
         rows = network_snapshot(validator("/collateral/"), validator("/miner-positions", {"tier": 0}), time.time() * 1000)
+        # positions are never stored, so dbt can't rebuild this table: land the aggregate row (before the checks below)
+        raw_save("derived", "derived://vanta_network_snapshot", None, rows)
     except Exception as e:
         log.warning("validator API failed, skipping vanta_network_snapshot (last good data kept): %s", e)
         write_step_summary(f"validator API failed: {e}")
@@ -518,6 +560,7 @@ def main():
         return 0
     t0 = time.time()
     full = "--full" in sys.argv
+    _raw["dir"] = os.path.join(RAW_OUT, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()))
     log.info("=== SN8 sync start (namespace=%s private=%s full=%s)", NS, PRIVATE, full)
     try:
         snap = fetch_snapshot()
@@ -557,7 +600,8 @@ def main():
     except Exception as e:
         log.exception("sync FAILED: %s", e)
         return 1
-    log.info("=== SN8 sync OK in %.0fs, %d Taostats calls, tables: %s", time.time() - t0, stats["taostats_calls"], ", ".join(names))
+    log.info("=== SN8 sync OK in %.0fs, %d Taostats calls, %d raw responses saved, tables: %s",
+             time.time() - t0, stats["taostats_calls"], _raw["n"], ", ".join(names))
     return 0
 
 

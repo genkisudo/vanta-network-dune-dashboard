@@ -54,6 +54,14 @@ Each run **fully replaces** every table (create-if-missing → clear → insert 
 - **Rebuild** (bad row, schema change): `gcloud storage cp -r gs://vanta-dune-history-raw/vanta/daily ./scratch/history && python3 sync_dune.py --rebuild-history scratch/history` (refuses an empty folder). To change columns: update `HISTORY_SCHEMA` and `history_row()`, add the new field to old files if needed, then rebuild.
 - `dune/history.sql` isn't on the dashboard yet: add it to `QUERIES` in `publish.py` and `dashboard.json` once a few days of rows exist.
 
+## Raw landing (added 2026-11-24, step 1 of the DuckDB move)
+- Every API response of a run (Taostats, `verify.json`, `payouts.csv`, validator `/collateral/`) is saved untouched to `raw_out/<YYYYMMDDTHHMMSSZ>/NNN_<source>_<path>.json.gz`: an envelope `{source, url, params, fetched_at, body}`. Saved from inside `taostats()`, `verify_get()` and `validator()`, so it costs **no extra API calls** and never touches Dune. `/miner-positions` (per-trader positions, ~1 GB parsed) is never stored (`RAW_SKIP`). A failed save only logs a warning.
+- Text bodies (`payouts.csv`) are also written byte-for-byte to their own `<NNN>_vanta_verify_payouts_csv.csv.gz` (envelope `body_file`), so DuckDB can `read_csv` them; `verify.json` is stored parsed. The `vanta_network_snapshot` aggregate row is landed as `<NNN>_derived_vanta_network_snapshot.json.gz`, because positions aren't stored and dbt can't recompute it.
+- Burns: raw runs hold only the last ~2 h, so the workflow also copies the full burns cache, gzipped, to `gs://vanta-dune-history-raw/vanta/seed/YYYY/MM/DD/sn8_burns_<run>.json.gz` (~2 MB raw per run, much less gzipped). dbt takes the newest seed plus raw burn pages.
+- Only `main()` turns it on (`_raw["dir"]`), so tests and imports never write files. Local runs write `raw_out/` (git-ignored) but don't upload.
+- On `main` the workflow copies it to `gs://vanta-dune-history-raw/vanta/raw/YYYY/MM/DD/<run>/`, also after a failed sync, with `continue-on-error` so a copy problem never fails the job.
+- Next: DuckDB + `dbt-duckdb` staging models over these files, then a shadow comparison against the uploaded tables (no Dune calls) before any switch-over. Keep the SQL portable so BigQuery can read the same GCS files later.
+
 ## Dashboard (saved on Dune, reproducible)
 Public dashboard: https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve (id 223302, created 2026-11-21).
 - `dune/*.sql` holds the saved queries, one file per query: `network.sql` (total traders + 30-day volume, from `vanta_network_snapshot`), `treasury.sql` ("Treasury reserve" tile + table, from `treasury_reserve`), `kpis.sql` (payout count, subaccounts paid, total/avg/median/largest/last-30-days in USD, plus the reserve in SN8 and USDC), `top_payouts.sql`, `last_payouts.sql`.

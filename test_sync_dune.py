@@ -518,3 +518,68 @@ class Network(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RawLanding(unittest.TestCase):
+    def setUp(self):
+        self.d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.d)
+        self.addCleanup(s._raw.update, {"dir": None, "n": 0})
+
+    def files(self):
+        return sorted(os.listdir(self.d)) if os.path.isdir(self.d) else []
+
+    def test_off_by_default(self):
+        s._raw.update(dir=None, n=0)
+        s.raw_save("taostats", "https://x/v1/a", {}, {"data": []})
+        self.assertEqual(s._raw["n"], 0)
+
+    def test_taostats_response_saved_untouched_without_key(self):
+        s._raw.update(dir=self.d, n=0)
+        body = {"data": [{"price": "0.03"}], "pagination": {}}
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "SECRET"}), mock.patch.object(s, "MIN_GAP", 0), \
+                mock.patch.object(s.requests, "get", return_value=Resp(200, body)):
+            s.taostats("/api/subnet/pools/v1", {"netuid": 8})
+        [f] = self.files()
+        self.assertTrue(f.startswith("001_taostats_api_subnet_pools_v1"))
+        with s.gzip.open(os.path.join(self.d, f), "rt") as fh:
+            raw = fh.read()
+        env = json.loads(raw)
+        self.assertEqual(env["body"], body)
+        self.assertEqual(env["params"], {"netuid": 8})
+        self.assertNotIn("SECRET", raw)
+
+    def test_positions_skipped(self):
+        s._raw.update(dir=self.d, n=0)
+        s.raw_save("validator", "https://v/miner-positions", {"tier": 0}, {"big": 1})
+        s.raw_save("validator", "https://v/collateral/", None, {"ok": 1})
+        self.assertEqual(len(self.files()), 1)
+
+    def test_write_error_never_raises(self):
+        s._raw.update(dir="/dev/null/nope", n=0)
+        s.raw_save("vanta", "https://x/verify.json", None, "{}")  # no exception
+
+    def test_csv_body_gets_its_own_file(self):
+        s._raw.update(dir=self.d, n=0)
+        s.raw_save("vanta", "https://x/verify/payouts.csv", None, "a,b\r\n1,2\r\n")
+        self.assertEqual(self.files(), ["001_vanta_verify_payouts_csv.csv.gz", "001_vanta_verify_payouts_csv.json.gz"])
+        with s.gzip.open(os.path.join(self.d, "001_vanta_verify_payouts_csv.csv.gz"), "rt", newline="") as fh:
+            self.assertEqual(fh.read(), "a,b\r\n1,2\r\n")  # byte-for-byte
+        with s.gzip.open(os.path.join(self.d, "001_vanta_verify_payouts_csv.json.gz"), "rt") as fh:
+            env = json.load(fh)
+        self.assertEqual(env["body_file"], "001_vanta_verify_payouts_csv.csv.gz")
+        self.assertIsNone(env["body"])
+
+    def test_verify_json_stored_parsed(self):
+        s._raw.update(dir=self.d, n=0)
+        r = Resp(200); r.text = '{"ok": true}'
+        with mock.patch.object(s.requests, "get", return_value=r):
+            s.verify_get("https://x/verify.json")
+        [f] = self.files()
+        with s.gzip.open(os.path.join(self.d, f), "rt") as fh:
+            self.assertEqual(json.load(fh)["body"], {"ok": True})
+
+    def test_derived_network_row_saved(self):
+        s._raw.update(dir=self.d, n=0)
+        s.raw_save("derived", "derived://vanta_network_snapshot", None, [{"total_traders": 5}])
+        self.assertEqual(self.files(), ["001_derived_vanta_network_snapshot.json.gz"])
