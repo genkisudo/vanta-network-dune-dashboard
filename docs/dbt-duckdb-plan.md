@@ -70,9 +70,11 @@ Other things to keep in mind:
 
 ## Idempotency rules (rebuilding from the same bronze files always gives the same tables)
 Bronze is append-only: every run, retry and re-run adds a new folder `<UTC start>_gh<run_id>-<attempt>` and never
-overwrites (`--no-clobber`, create-only account). Silver makes the result idempotent:
-- **Snapshot-style sources** (pools, pool history, accounts, price, stake events, payouts.csv, verify.json, derived
-  network row): use only the **newest run** (max folder name / `fetched_at`); per day for daily marts. Never union runs.
+overwrites (`--no-clobber`, create-only account). Silver and gold make the result idempotent:
+- **Silver keeps every run** (column `run_id`), deduplicated *within* a run, so bronze's daily history stays usable.
+- **Gold picks the newest run** for snapshot-style sources (pools, pool history, accounts, price, stake events,
+  payouts.csv, verify.json, derived network row): max `run_id` (the folder name starts with the UTC start time);
+  per day for daily marts. Never union runs.
 - **Burns:** newest seed ∪ all raw burn pages, `qualify row_number() over (partition by burn_key order by fetched_at desc) = 1`.
 - **Payouts:** dedup on (tx_hash, subaccount_id, amount_usd, ts), as `fetch_vanta_payouts()` does today.
 - **Daily history:** newest row per UTC day (as `dune/history.sql`).
@@ -95,7 +97,11 @@ dbt Core 1.12.7 + dbt-duckdb 1.11.1 + duckdb 2.0.1 (not dbt Fusion: no DuckDB ad
 prefix (`gcloud storage cp -r` or DuckDB's `httpfs` with the CI login). DuckDB file is a build artefact, not committed:
 it can always be rebuilt from GCS.
 
-### 3. Staging models (cleaning only, 1:1 with today's fetchers)
+### 3. Staging models (done 2026-11-24, 12 models + 30 tests, `dbt/models/staging/`)
+Built and checked against run `20261124T122251Z`: every number matches what the sync uploaded (352 payouts /
+$998,546.69, 4,409 burns, 418 outflows, 174 buyback events, reserve 25,181.3 α, TAO $183.7367, 647 pool-history
+rows, $1,216,168.24 all rails, 5,830 traders). Shared conversions are macros in `dbt/macros/bronze.sql`. Ported
+Python unit-test cases as dbt unit tests are still to do. Original plan:
 `stg_taostats__pool_history`, `stg_taostats__pool_snapshot`, `stg_taostats__burns`, `stg_taostats__stake_events`
 (reserve + buyback), `stg_taostats__accounts`, `stg_taostats__price`, `stg_vanta__payouts`, `stg_vanta__totals`,
 `stg_validator__network`. Each: pick the right run(s), unit conversion, timestamp normalisation, dedup.

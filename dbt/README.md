@@ -1,6 +1,6 @@
 # dbt (medallion models on DuckDB)
 
-Plan and rules: [docs/dbt-duckdb-plan.md](../docs/dbt-duckdb-plan.md). Step 2 (this skeleton) is done; staging models are step 3.
+Plan and rules: [docs/dbt-duckdb-plan.md](../docs/dbt-duckdb-plan.md). Steps 2 (skeleton) and 3 (silver staging models) are done; gold marts are step 4.
 
 **Engine: dbt Core 1.12 + dbt-duckdb, never dbt Fusion 2.x.** Fusion has no DuckDB adapter, and a `dbt` 2.x may be on
 your PATH. Always go through `dbt/dbt.sh`, which calls `.venv/bin/dbt`.
@@ -16,8 +16,15 @@ dbt/dbt.sh debug             # profile + DuckDB connection
 | Layer | Where | Notes |
 |---|---|---|
 | Bronze | `models/staging/_bronze__sources.yml` → files in `data/bronze/` | One untyped `json` column per raw file (`read_json_objects`), plus `filename` (holds the run folder). The CSV is read as all-VARCHAR |
-| Silver | `models/staging/` → schema `silver` | Cleaning only (step 3) |
+| Silver | `models/staging/` → schema `silver` | 12 `stg_*` views: cleaning only, every run kept (`run_id`), tests in `_silver__models.yml` |
 | Gold | `models/marts/` → schema `gold` | Same names/columns as the Dune tables (step 4) |
+
+## Build and inspect
+```bash
+dbt/dbt.sh build                       # silver views + tests in dbt/dev.duckdb
+.venv/bin/python -c "import duckdb; print(duckdb.connect('dbt/dev.duckdb', read_only=True).sql('select * from silver.stg_taostats__price'))"
+```
+Use the `.venv` duckdb (2.0.1): an older Homebrew `duckdb` CLI can't open the file.
 
 ## Environments
 `dev` (default) builds `dbt/dev.duckdb`; `DBT_TARGET=prod` builds `dbt/prod.duckdb` (CI on `main`, later).
