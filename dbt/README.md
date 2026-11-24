@@ -27,6 +27,12 @@ cd dbt && duckdb -readonly dev.duckdb -c "select * from silver.stg_taostats__pri
 Run queries from `dbt/`: the views read bronze through relative paths (`data/bronze/...`). The `duckdb` CLI must be
 2.x (`brew upgrade duckdb`); 1.x can't open files written by duckdb 2.0.1.
 
+## Documentation
+Every source and model has a description in its `.yml` file. Browse them with lineage (bronze → silver → gold):
+```bash
+dbt/dbt.sh docs generate && dbt/dbt.sh docs serve    # opens http://localhost:8080
+```
+
 ## Environments
 `dev` (default) builds `dbt/dev.duckdb`; `DBT_TARGET=prod` builds `dbt/prod.duckdb` (CI on `main`, later).
 Neither writes to Cloud Storage or Dune: dbt only reads local files. `BRONZE_PATH` overrides the bronze folder.
