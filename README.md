@@ -30,9 +30,10 @@ flowchart LR
 | `taostats_sn8_pool_history` | Daily pool snapshots | Taostats `/v1/subnets/pools/history` |
 | `taostats_sn8_alpha_burns` | Every SN8 `burn_alpha` call | Taostats `/v1/subnets/burns` |
 | `vanta_buyback_events` | Every SN8 stake event of the buyback wallet (buys, transfers in/out) | Taostats `/v1/subnets/stake-events` |
+| `vanta_daily_history` | Append-only: one row per day (SN8 price, reserve, treasury, payouts, traders, volume), also copied to Google Cloud Storage | The same run's numbers |
 | `vanta_network_snapshot` | Total traders (eliminated included) and 30-day trading volume (USD) | Validator `/collateral/`, `/miner-positions?tier=0` |
 
-Every run fully replaces each table, so a rerun never duplicates rows. The run stops before touching Dune if a fetch comes back empty. The dashboard's reserve figure adds the USDC held by the Base payout wallet, read from Dune's native Base data in `dune/kpis.sql`.
+Every run fully replaces each table, so a rerun never duplicates rows. The exception is `vanta_daily_history`, which only grows; read it with `dune/history.sql` (latest row per day). The run stops before touching Dune if a fetch comes back empty. The dashboard's reserve figure adds the USDC held by the Base payout wallet, read from Dune's native Base data in `dune/kpis.sql`.
 
 ## Where each dashboard number comes from
 

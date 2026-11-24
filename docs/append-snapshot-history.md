@@ -1,6 +1,6 @@
 # Append snapshot history, keep ledger replaces
 
-Status: not started (saved 2026-11-22). Do not treat this as implemented.
+Status: implemented 2026-11-24 as one combined table, `vanta_daily_history`, with a Cloud Storage copy (see the "Daily history" section in AGENTS.md). The notes below are the original plan.
 
 A second successful sync already replaces each table, so payouts, burns, outflows, and pool history do not accumulate duplicates. That replace is the idempotent design. Dune's upload API can insert, and the only delete is a full clear (`replace_table` in `sync_dune.py`). There is no per-row delete. Inserting the same ledger row twice leaves it twice, and a payout or burn that Taostats or `verify.json` later corrects would stay wrong forever.
 

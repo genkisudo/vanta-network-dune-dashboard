@@ -11,6 +11,7 @@ concurrency:
 
 permissions:
   contents: read
+  id-token: write   # keyless Google Cloud login (Workload Identity Federation) for the history copy
 
 jobs:
   sync:
@@ -35,11 +36,27 @@ jobs:
           TAOSTATS_API_KEY: ${{ secrets.TAOSTATS_API_KEY }}
           DUNE_API_KEY: ${{ secrets.DUNE_API_KEY }}
           VALIDATOR_API_KEY: ${{ secrets.VALIDATOR_API_KEY }}
+          HISTORY_APPEND: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}   # only main appends a daily history row
         run: python sync_dune.py
+      - name: Google Cloud login (keyless)
+        if: github.ref == 'refs/heads/main' && hashFiles('history_out/*.json') != ''
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
+          service_account: ${{ vars.GCP_SA_EMAIL }}
+      - name: Copy history row to Cloud Storage
+        if: github.ref == 'refs/heads/main' && hashFiles('history_out/*.json') != ''
+        # one immutable file per run: gs://<bucket>/vanta/daily/YYYY/MM/<synced_at>.json (the account can't overwrite or delete)
+        run: |
+          for f in history_out/*.json; do
+            n=$(basename "$f"); gcloud storage cp "$f" "gs://${{ vars.GCS_BUCKET }}/vanta/daily/${n:0:4}/${n:5:2}/$n"
+          done
       - name: Upload log
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: sync-log
-          path: sync.log
+          path: |
+            sync.log
+            history_out/
           if-no-files-found: ignore
