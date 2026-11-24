@@ -17,6 +17,10 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.treasury_reserve           1 row: total balance of the TREASURY wallet (free TAO + alpha on all subnets, TAO, USD)
   <ns>.vanta_network_snapshot     1 row: total traders + 30-day trading volume (Vanta validator API; skipped if it fails,
                                   last good data kept, exit 0; a GitHub Actions job summary notes the skip)
+Daily history (append-only, only with HISTORY_APPEND=1, i.e. the daily job on main):
+  <ns>.vanta_daily_history        1 row per run: SN8 price, reserve, treasury, payouts, traders, volume. Never cleared;
+                                  the row is also saved to history_out/ and copied to Cloud Storage by the workflow.
+                                  Rebuild from a bucket copy: python3 sync_dune.py --rebuild-history <folder>
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
 including DUNE_NAMESPACE and DUNE_PRIVATE).
 """
@@ -30,6 +34,8 @@ NETUID = 8
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state", "sn8_burns.json")
 LOG = os.path.join(HERE, "sync.log")
+HISTORY_OUT = os.path.join(HERE, "history_out")  # this run's history row; the workflow copies it to Cloud Storage
+HISTORY_TABLE = "vanta_daily_history"
 MIN_GAP = 13.0          # seconds between Taostats calls (~4.6/min, under the ~5/min limit)
 MAX_429_RETRIES = 4
 OVERLAP_BLOCKS = 600    # re-fetch the last ~2h of burns each run to catch late indexing
@@ -338,13 +344,13 @@ def network_snapshot(collateral, positions, now_ms):
              "volume_window_end": iso(end), "data_lag_hours": round((now_ms - end) / 3.6e6, 1), "synced_at": iso(now_ms)}]
 
 
-def write_step_summary(reason):
+def write_step_summary(reason, heading="Validator table skipped", table="vanta_network_snapshot"):
     """Append a note to the GitHub Actions step summary. No-op locally, and a write error must not fail the run."""
     path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not path:
         return
-    text = ("### Validator table skipped\n\n"
-            "`vanta_network_snapshot` was not updated. The last good rows on Dune were left in place.\n\n"
+    text = (f"### {heading}\n\n"
+            f"`{table}` was not updated. The last good rows on Dune were left in place.\n\n"
             f"Reason: {reason}\n")
     try:
         with open(path, "a", encoding="utf-8") as f:
@@ -405,6 +411,57 @@ def fetch_burns(full):
     return sorted(rows, key=lambda r: (r["block_number"], r["extrinsic_id"] or ""))
 
 
+# ---------------- daily history (append-only) ----------------
+def history_row(snap, payouts, totals, reserve, treasury, network):
+    """1 row of today's headline numbers. Snapshot tables are overwritten daily; this row keeps them over time."""
+    s, r, t, n = snap[0], reserve[0], treasury[0], (network or [{}])[0]
+    return {
+        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "alpha_price_tao": s.get("alpha_price_tao"), "market_cap_tao": s.get("market_cap_tao"), "tao_usd": r.get("tao_usd"),
+        "reserve_alpha": r.get("alpha_balance"), "reserve_sn8_usd": r.get("total_usd"),
+        "treasury_tao": t.get("total_tao"), "treasury_usd": t.get("total_usd"),
+        "onchain_payouts": len(payouts), "onchain_paid_usd": sum(p["amount_usd"] or 0 for p in payouts),
+        "paid_all_rails_usd": totals[0].get("paid_to_date_usd"), "payouts_all_rails": totals[0].get("rewards"),
+        "total_traders": n.get("total_traders"), "volume_30d_usd": n.get("volume_30d_usd"),  # NULL if the validator step was skipped
+    }
+
+
+def append_history(row):
+    """Write the row to HISTORY_OUT (copied to Cloud Storage by the workflow), then append it to Dune (no clear).
+    Runs only with HISTORY_APPEND=1 (the daily job on main), so local runs never add duplicate days.
+    A failure here is logged, not raised: the main tables are already updated."""
+    if os.environ.get("HISTORY_APPEND") != "1":
+        log.info("history: HISTORY_APPEND!=1, not appending")
+        return False
+    try:
+        os.makedirs(HISTORY_OUT, exist_ok=True)
+        with open(os.path.join(HISTORY_OUT, row["synced_at"].replace(":", "") + ".json"), "w") as f:
+            json.dump(row, f)
+        dune("POST", "/uploads", json={"namespace": NS, "table_name": HISTORY_TABLE, "description": HISTORY_DESC,
+                                       "is_private": PRIVATE, "schema": HISTORY_SCHEMA})
+        ins = dune("POST", f"/uploads/{NS}/{HISTORY_TABLE}/insert", data=json.dumps(row).encode(),
+                   headers={"Content-Type": "application/x-ndjson"})
+        if ins.get("rows_written") is not None and int(ins["rows_written"]) != 1:
+            raise RuntimeError(f"{HISTORY_TABLE}: wrote {ins.get('rows_written')} rows, expected 1")
+        log.info("history: appended %s to %s", row["synced_at"], HISTORY_TABLE)
+        return True
+    except Exception as e:
+        log.warning("history append failed: %s", e)
+        write_step_summary(str(e), heading="Daily history not appended", table=HISTORY_TABLE)
+        return False
+
+
+def rebuild_history(folder):
+    """Replace the Dune history table with every row file in `folder` (a local copy of the bucket's history)."""
+    rows = []
+    for root, _, files in os.walk(folder):
+        rows += [json.load(open(os.path.join(root, f))) for f in files if f.endswith(".json")]
+    if not rows:
+        raise RuntimeError(f"no history rows in {folder}; refusing to clear {HISTORY_TABLE}")
+    rows.sort(key=lambda r: r["synced_at"])
+    return replace_table(HISTORY_TABLE, HISTORY_DESC, HISTORY_SCHEMA, rows), len(rows)
+
+
 T, D, V, I, B = "timestamp", "double", "varchar", "bigint", "integer"
 
 
@@ -430,6 +487,12 @@ VPAYOUT_SCHEMA = [col("ts", T, False), col("amount_usd", D, False), col("network
 TOTALS_SCHEMA = [col("paid_to_date_usd", D, False), col("rewards", I), col("verifiable_rewards", I), col("crypto_rewards", I),
                  col("bank_rewards", I), col("traders_paid", I), col("paying_since", T), col("generated_at", T),
                  col("synced_at", T, False)]
+HISTORY_SCHEMA = [col("synced_at", T, False)] + [col(c, D) for c in (
+    "alpha_price_tao", "market_cap_tao", "tao_usd", "reserve_alpha", "reserve_sn8_usd", "treasury_tao", "treasury_usd")] + [
+    col("onchain_payouts", I), col("onchain_paid_usd", D), col("paid_all_rails_usd", D), col("payouts_all_rails", I),
+    col("total_traders", I), col("volume_30d_usd", D)]
+HISTORY_DESC = ("Vanta daily history, append-only: one row per daily sync (SN8 price, reserve, treasury, payouts, traders, "
+                "volume). Several rows on one day are possible: read the latest per day. Rebuild: sync_dune.py --rebuild-history DIR.")
 NETWORK_SCHEMA = [col("total_traders", I, False), col("volume_30d_usd", D, False), col("volume_window_start", T),
                   col("volume_window_end", T), col("data_lag_hours", D), col("synced_at", T, False)]
 BUYBACK_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("direction", V, False),
@@ -449,6 +512,10 @@ def main():
         if not os.environ.get(k):
             log.error("missing env var %s", k)
             return 2
+    if "--rebuild-history" in sys.argv:  # python3 sync_dune.py --rebuild-history <folder with the bucket's .json rows>
+        name, n = rebuild_history(sys.argv[sys.argv.index("--rebuild-history") + 1])
+        log.info("history rebuilt: %s, %d rows", name, n)
+        return 0
     t0 = time.time()
     full = "--full" in sys.argv
     log.info("=== SN8 sync start (namespace=%s private=%s full=%s)", NS, PRIVATE, full)
@@ -486,6 +553,7 @@ def main():
         if network:
             log.info("fetched: network %s", network[0])
             names.append(replace_table("vanta_network_snapshot", "Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA, network))
+        append_history(history_row(snap, payouts, totals, reserve, treasury, network))
     except Exception as e:
         log.exception("sync FAILED: %s", e)
         return 1

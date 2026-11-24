@@ -1,5 +1,7 @@
 """Offline tests for sync_dune.py (no network, no real sleeps). Run: python3 -m unittest -v test_sync_dune"""
+import json
 import os
+import shutil
 import tempfile
 import unittest
 from unittest import mock
@@ -332,6 +334,66 @@ class SafetyCheck(unittest.TestCase):
             self.assertEqual(s.main(), 0)
         self.assertEqual(rep.call_count, 9)
         self.assertNotIn("vanta_network_snapshot", [c.args[0] for c in rep.call_args_list])
+
+
+class History(unittest.TestCase):
+    ARGS = ([{"alpha_price_tao": 0.03, "market_cap_tao": 1.0}], [{"amount_usd": 10.0}, {"amount_usd": 5.5}],
+            [{"paid_to_date_usd": 100.0, "rewards": 3}], [{"alpha_balance": 2.0, "total_usd": 20.0, "tao_usd": 200.0}],
+            [{"total_tao": 7.0, "total_usd": 1400.0}])
+
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.p = mock.patch.object(s, "HISTORY_OUT", self.dir)
+        self.p.start()
+
+    def tearDown(self):
+        self.p.stop()
+        shutil.rmtree(self.dir)
+
+    def test_row_and_skipped_network(self):
+        r = s.history_row(*self.ARGS, None)
+        self.assertEqual((r["onchain_payouts"], r["onchain_paid_usd"], r["paid_all_rails_usd"]), (2, 15.5, 100.0))
+        self.assertEqual((r["treasury_usd"], r["reserve_alpha"], r["tao_usd"]), (1400.0, 2.0, 200.0))
+        self.assertIsNone(r["total_traders"])
+        self.assertEqual(set(r), {c["name"] for c in s.HISTORY_SCHEMA})  # row matches the Dune schema exactly
+        r = s.history_row(*self.ARGS, [{"total_traders": 9, "volume_30d_usd": 1e9}])
+        self.assertEqual(r["total_traders"], 9)
+
+    def test_off_by_default(self):
+        with mock.patch.dict(s.os.environ, {}, clear=False), mock.patch.object(s, "dune") as d:
+            s.os.environ.pop("HISTORY_APPEND", None)
+            self.assertFalse(s.append_history({"synced_at": "2026-11-24T06:20:00Z"}))
+        d.assert_not_called()
+        self.assertEqual(os.listdir(self.dir), [])
+
+    def test_appends_without_clear_and_writes_file(self):
+        row = s.history_row(*self.ARGS, None)
+        with mock.patch.dict(s.os.environ, {"HISTORY_APPEND": "1"}), \
+                mock.patch.object(s, "dune", return_value={"rows_written": 1}) as d:
+            self.assertTrue(s.append_history(row))
+        paths = [c.args[1] for c in d.call_args_list]
+        self.assertEqual(paths, ["/uploads", f"/uploads/{s.NS}/vanta_daily_history/insert"])  # never /clear
+        files = os.listdir(self.dir)
+        self.assertEqual(len(files), 1)
+        self.assertNotIn(":", files[0])
+        self.assertEqual(json.load(open(os.path.join(self.dir, files[0]))), row)
+
+    def test_failure_is_logged_not_raised(self):
+        with mock.patch.dict(s.os.environ, {"HISTORY_APPEND": "1"}), \
+                mock.patch.object(s, "dune", side_effect=RuntimeError("429")), \
+                mock.patch.object(s, "write_step_summary") as w:
+            self.assertFalse(s.append_history({"synced_at": "2026-11-24T06:20:00Z"}))
+        self.assertEqual(w.call_args.kwargs["table"], "vanta_daily_history")
+
+    def test_rebuild_sorts_and_refuses_empty(self):
+        self.assertRaises(RuntimeError, s.rebuild_history, self.dir)
+        os.makedirs(os.path.join(self.dir, "2026", "11"))
+        for t in ("2026-11-25T06:20:00Z", "2026-11-24T06:20:00Z"):
+            with open(os.path.join(self.dir, "2026", "11", t.replace(":", "") + ".json"), "w") as f:
+                json.dump({"synced_at": t}, f)
+        with mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
+            self.assertEqual(s.rebuild_history(self.dir), ("dune.ns.t", 2))
+        self.assertEqual([r["synced_at"] for r in rep.call_args.args[3]], ["2026-11-24T06:20:00Z", "2026-11-25T06:20:00Z"])
 
 
 class DuneTarget(unittest.TestCase):

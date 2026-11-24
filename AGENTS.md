@@ -34,6 +34,7 @@ Each run **fully replaces** every table (create-if-missing → clear → insert 
 | `dune.blockchain_explorators.vanta_network_snapshot` | 1 row: `total_traders` (entity subaccounts with a collateral record, eliminated included; Vanta's "Traders Over Time"), `volume_30d_usd` (Σ\|order value\| over the 30 days ending at the newest order; tier-0 data lags 24 h), `volume_window_start/end`, `data_lag_hours`, `synced_at`. **Skipped (left untouched) if the validator API fails or `VALIDATOR_API_KEY` is unset** | validator `/collateral/`, `/miner-positions?tier=0` (23 MB gzip, ~1 GB RAM) |
 | `dune.blockchain_explorators.vanta_buyback_events` | Every SN8 stake event of the buyback wallet `5CXSLbyK…`: ts, block, extrinsic_id, direction (`buy` = alpha bought with TAO, `transfer_in`, `transfer_out`, `sell`), counterparty, hotkey, alpha, tao_value, usd_value (at settlement), alpha_price_tao. An empty result aborts the run before any Dune clear | `/v1/subnets/stake-events` (`coldkey=buyback`, 1 call) |
 | `dune.blockchain_explorators.treasury_reserve` | 1 row: total balance of Vanta wallet `5F6tnxzA…jw8y` (`TREASURY`): free TAO, SN8 alpha and other-subnet alpha in TAO, `total_tao`, `tao_usd`, `total_usd`, `synced_at`. Probed 2026-11-23: 39,299 TAO ≈ $7.68M, ~100% SN8 alpha. An empty/zero balance aborts the run before any Dune clear | `/v1/accounts/{address}`, `/v1/price?asset=tao` |
+| `dune.blockchain_explorators.vanta_daily_history` | **Append-only, never cleared** (the only table that isn't fully replaced). 1 row per daily run: synced_at, alpha_price_tao, market_cap_tao, tao_usd, reserve_alpha, reserve_sn8_usd (SN8 part only; the Base USDC part lives in Dune SQL), treasury_tao, treasury_usd, onchain_payouts, onchain_paid_usd, paid_all_rails_usd, payouts_all_rails, total_traders, volume_30d_usd (NULL when the validator step is skipped). Appended only when `HISTORY_APPEND=1` (the daily job on `main`); a failure is logged and noted in the job summary, never fails the run. Read it with `dune/history.sql` (latest row per day). See "Daily history" below | the other tables of the same run |
 | `dune.blockchain_explorators.vanta_reserve_snapshot` | 1 row: reserve SN8 alpha balance, its TAO value, free TAO, TAO/USD price, total USD | `/v1/accounts/{address}`, `/v1/price?asset=tao` |
 
 ### Payout definition
@@ -44,6 +45,14 @@ Each run **fully replaces** every table (create-if-missing → clear → insert 
 - Free Taostats plan: `/v1/alpha/portfolio` returns 403, so the reserve balance comes from `/v1/accounts/{address}` `alpha_balances` (netuid 8, summed across hotkeys).
 - **Buyback tiles** (`dune/buyback.sql`, like Vanta's dashboard): *Lifetime assets received* = Σ `usd_value` of `buy` + `transfer_in`; *Alpha deployed (USD)* = Σ `usd_value` of `transfer_out` ($298,140 on 2026-11-22; the α-count tile was removed 2026-11-24, `deployed_alpha` stays in the query). Checked 2026-11-22 against Vanta's figures: deployed 38,180.01 α is an exact match. Received is $298,826 vs Vanta's $298,415 (+0.14%; the purchases alone are $293,666). The wallet held 0 SN8 alpha. More alpha left the wallet than came in (38,180 out vs 38,096 in), probably because of staking yield.
 - **Dashboard reserve** = SN8 reserve USD (`vanta_reserve_snapshot.total_usd`) + USDC held by the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`, computed in `dune/kpis.sql` from Dune's native Base transfers.
+
+## Daily history (append-only, added 2026-11-24)
+- Each daily run on `main` writes one row to `history_out/<synced_at>.json`, appends it to `vanta_daily_history` on Dune (create-if-missing → insert, **no clear**), and the workflow copies the file to Cloud Storage: `gs://vanta-dune-history-raw/vanta/daily/YYYY/MM/<synced_at>.json`. The bucket is the source of truth; the file is also kept in the run's `sync-log` artifact.
+- **GCP:** project `vanta-dune-history` (number 467672423561), bucket `vanta-dune-history-raw` in `europe-west1`, private, versioned. GitHub logs in keylessly (Workload Identity Federation pool `github`, provider `github-repo`, accepted only for this repo on `refs/heads/main`) as `vanta-sync@vanta-dune-history.iam.gserviceaccount.com`, which may only create and read objects in that bucket (no overwrite or delete). Repo variables: `GCP_WIF_PROVIDER`, `GCP_SA_EMAIL`, `GCS_BUCKET`. Manual runs from another branch skip history (login would be refused).
+- **Local runs don't append** (`HISTORY_APPEND` unset), so they never add extra rows. Don't set it locally.
+- **Duplicates:** a rerun on the same day adds a second row. Queries must take the latest row per day (`dune/history.sql`).
+- **Rebuild** (bad row, schema change): `gcloud storage cp -r gs://vanta-dune-history-raw/vanta/daily ./scratch/history && python3 sync_dune.py --rebuild-history scratch/history` (refuses an empty folder). To change columns: update `HISTORY_SCHEMA` and `history_row()`, add the new field to old files if needed, then rebuild.
+- `dune/history.sql` isn't on the dashboard yet: add it to `QUERIES` in `publish.py` and `dashboard.json` once a few days of rows exist.
 
 ## Dashboard (saved on Dune, reproducible)
 Public dashboard: https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve (id 223302, created 2026-11-21).
@@ -85,7 +94,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`, `dashboard.json` (layout and text widgets). `dune/howtodune.md` is Dune's "Writing Efficient Queries" guide (docs.dune.com): use partition filters (`block_date`, `blockchain`) on big tables such as `tokens.transfers`, as `kpis.sql` does.
 - `test_publish.py` — offline tests for `dune/publish.py`.
 - `docs/validator_api.md` — Vanta validator REST API field notes (probed 2026-11-21): endpoints, errors, sizes, freshness, matches with Vanta's metrics page.
-- `docs/append-snapshot-history.md` — not started: append daily network and reserve history; keep full replace for the ledgers.
+- `docs/append-snapshot-history.md` — original plan for the daily history (implemented 2026-11-24 as `vanta_daily_history`); ledgers keep full replace.
 - `test_sync_dune.py` — offline unit tests.
 - `.env` — API keys: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, and `VALIDATOR_API_KEY` for the validator data step (never commit or print).
 - `sync.log` — run log (appends each run).
@@ -147,7 +156,7 @@ The project will probably move to **dbt** (modelling) and **Prefect** (orchestra
 ## Ideas / not done
 - Scheduler: GitHub Actions `.github/workflows/sync.yml` runs daily at 06:17 UTC (moved off the hour on 2026-11-22: the 06:00 run on 2026-11-22 never started; GitHub delays or drops top-of-hour schedules most) plus on manual dispatch (repo `genkisudo/vanta-network-dune-dashboard`, private; secrets `TAOSTATS_API_KEY`, `DUNE_API_KEY`, `VALIDATOR_API_KEY`). It runs the tests, restores `state/` (the burns cache) with `actions/cache` (a new key per run, restored by prefix), then runs `sync_dune.py` incrementally. If the cache is missing it backfills in full. The first run (`--full`, no cache, 2026-11-21) took 424 s with 33 Taostats calls and no 429s. It doesn't touch the Dune queries or dashboard; Dune's scheduled refresh at 08:00 UTC re-runs them.
 - Only SN8; generalise `NETUID` / table names to sync other subnets.
-- Reserve history (only the current balance is tracked) and the buyback wallet / EVM collateral contract.
+- Reserve history: tracked daily since 2026-11-24 in `vanta_daily_history` (not charted yet) and the buyback wallet / EVM collateral contract.
 
 ## Metrics for the final dashboard (MVP, all in `dune/kpis.sql`, `top_payouts.sql`, `last_payouts.sql`)
 - Top 10 largest single payouts
