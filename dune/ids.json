@@ -45,5 +45,8 @@
   },
   "tile_treasury": {
     "viz_id": 13231045
+  },
+  "tile_total_paid_all": {
+    "viz_id": 13235667
   }
 }
