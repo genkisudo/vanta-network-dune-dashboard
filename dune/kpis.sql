@@ -47,9 +47,6 @@ SELECT p.payouts,
        round((SELECT median_usd FROM payout_median)) AS median_usd,
        round(p.largest_usd) AS largest_usd,
        round(p.last_30d_usd) AS last_30d_usd,
-       -- Reserve coverage: months of payouts the on-chain reserve covers at the last-30-day pace (NULL if no recent payouts)
-       round(((SELECT total_usd FROM sn8_reserve) + (SELECT usdc FROM base_wallet_usdc)) / nullif(p.last_30d_usd, 0), 1)
-         AS reserve_coverage_months,
        round((SELECT paid_to_date_usd FROM all_rails)) AS paid_all_rails_usd,
        (SELECT rewards FROM all_rails) AS payouts_all_rails,
        (SELECT bank_rewards FROM all_rails) AS bank_payouts,

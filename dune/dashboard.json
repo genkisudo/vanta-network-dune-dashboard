@@ -28,7 +28,7 @@
       }
     },
     {
-      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha × pool price × TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`.\n- **Reserve coverage** = on-chain reserve ÷ on-chain payouts of the last 30 days, in months.\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.",
+      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha × pool price × TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`.\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.",
       "position": {
         "row": 25,
         "col": 0,
@@ -106,16 +106,7 @@
       "position": {
         "row": 28,
         "col": 0,
-        "size_x": 2,
-        "size_y": 4
-      }
-    },
-    {
-      "query": "tile_coverage",
-      "position": {
-        "row": 28,
-        "col": 2,
-        "size_x": 2,
+        "size_x": 3,
         "size_y": 4
       }
     },
@@ -123,8 +114,8 @@
       "query": "tile_treasury",
       "position": {
         "row": 28,
-        "col": 4,
-        "size_x": 2,
+        "col": 3,
+        "size_x": 3,
         "size_y": 4
       }
     },

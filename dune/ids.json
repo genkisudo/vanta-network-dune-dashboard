@@ -51,5 +51,9 @@
   },
   "tile_funded": {
     "viz_id": 13239358
+  },
+  "payouts_weekly": {
+    "query_id": 9207105,
+    "viz_id": 13261539
   }
 }

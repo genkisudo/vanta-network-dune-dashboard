@@ -39,8 +39,7 @@ QUERIES = [  # (key, query name, viz name, viz options)
         ("payouts", "Payouts"), ("subaccounts_paid", "Subaccounts paid"), ("total_usd", "On-chain paid (USD)"),
         ("paid_all_rails_usd", "All payouts incl. bank (USD, lifetime)"), ("payouts_all_rails", "Payouts incl. bank"),
         ("avg_usd", "Average (USD)"), ("median_usd", "Median (USD)"), ("largest_usd", "Largest (USD)"),
-        ("last_30d_usd", "Last 30 days (USD)"), ("reserve_coverage_months", "Reserve coverage (months)"),
-        ("last_payout", "Last payout (UTC)"), ("reserve_usd", "Reserve (USD)"),
+        ("last_30d_usd", "Last 30 days (USD)"),  ("last_payout", "Last payout (UTC)"), ("reserve_usd", "Reserve (USD)"),
         ("reserve_sn8_alpha", "Reserve SN8 α"), ("reserve_usdc", "Reserve USDC"), ("reserve_as_of", "Reserve as of (UTC)"),
         hidden=("first_payout", "bank_payouts", "paying_since", "reserve_sn8_usd", "alpha_price_tao", "tao_usd"))),
     ("network", "Vanta network: traders + 30-day volume", "Network: traders & 30-day volume", cols(
@@ -100,8 +99,6 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
     ("tile_volume", "network", "30-day trading volume",
      dict(counter("volume_30d_usd_bn", "USD notional, ~24 h delay", "$"), stringDecimal=2,
           stringSuffix="B")),
-    ("tile_coverage", "kpis", "Reserve coverage",
-     dict(counter("reserve_coverage_months", "Months of payouts at the 30-day pace"), stringDecimal=1, stringSuffix=" mo")),
 ]
 
 calls = [0]
