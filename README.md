@@ -12,7 +12,7 @@ flowchart LR
   V[vantatrading.io/verify<br/>payouts.csv + verify.json totals] --> S
   T[Taostats API<br/>SN8 pool, burns, reserve] --> S
   VA[Vanta validator API<br/>traders, 30-day volume] --> S
-  S[sync_dune.py<br/>GitHub Actions, daily 06:17 UTC] -->|full replace| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
+  S[sync_dune.py<br/>GitHub Actions, daily 06:17 UTC<br/>via Cloud Scheduler] -->|full replace| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
   B[(Dune native Base data<br/>USDC payout wallet)] --> Q
   D --> Q[dune/*.sql saved queries]
   Q --> DB[Dune dashboard]
@@ -162,5 +162,5 @@ flowchart LR
 2. **Make skipped data easier to notice.** A skipped validator table already exits 0 and writes a GitHub Actions job summary. Still open: failure email for the workflow, and "data as of" times on the dashboard from `synced_at` and `volume_window_end`, so stale numbers are obvious.
 3. **Add a monthly payouts bar chart.** The headline counters (total paid, reserve, traders) are already on the dashboard (PR #10). A monthly bar chart from `vanta_payouts` is still open. It's a few `publish.py` calls with no new data.
 4. **Pin dependencies.** The dbt toolchain is pinned in `dbt/requirements.txt`. Still open: a pinned `requirements.txt` for the sync (`requests`) used by `sync.yml`.
-5. **Make the daily schedule reliable.** GitHub's cron has skipped or delayed runs (only one scheduled run actually started between 2026-11-21 and 2026-11-24). Trigger the workflow from an external scheduler (e.g. Cloud Scheduler), or move to Prefect as planned.
+5. ~~**Make the daily schedule reliable.**~~ Done 2026-11-28: Google Cloud Scheduler starts the workflow at 06:17 UTC (`workflow_dispatch`); GitHub's cron, which ran 9–12 h late, is only a backup and skips itself if a run already succeeded that day.
 6. **Finish the dbt move.** Gold models, a shadow comparison against the live upload, then switch tables one by one ([plan](docs/dbt-duckdb-plan.md)).
