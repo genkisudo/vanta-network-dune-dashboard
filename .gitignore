@@ -25,6 +25,8 @@ __pycache__/
 history_out/
 raw_out/
 shadow_out/
+alerts.md
+alert_body.md
 # dbt: local bronze copy, DuckDB files and build output are never committed
 dbt/data/
 dbt/*.duckdb

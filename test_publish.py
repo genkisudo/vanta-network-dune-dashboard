@@ -1,4 +1,4 @@
-"""Offline tests for dune/publish.py (the dune CLI is mocked; no API calls). Run: python3 -m unittest -v test_publish"""
+"""Offline tests for dune/publish.py (the dune CLI is mocked; no API calls). Run: uv run python -m unittest -v test_publish"""
 import json, os, sys, tempfile, unittest
 from unittest import mock
 

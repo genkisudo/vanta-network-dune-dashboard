@@ -1,4 +1,4 @@
-"""Offline tests for dbt/scripts/upload_marts.py (no Dune, no duckdb). Run: python3 -m unittest -v test_upload_marts"""
+"""Offline tests for dbt/scripts/upload_marts.py (no Dune, no duckdb). Run: uv run python -m unittest -v test_upload_marts"""
 import datetime as dt
 import importlib.util
 import json

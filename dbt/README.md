@@ -3,11 +3,11 @@
 Plan and rules: [docs/dbt-duckdb-plan.md](../docs/dbt-duckdb-plan.md). Steps 2 (skeleton) and 3 (silver staging models) are done; gold marts are step 4.
 
 **Engine: dbt Core 1.12 + dbt-duckdb, never dbt Fusion 2.x.** Fusion has no DuckDB adapter, and a `dbt` 2.x may be on
-your PATH. Always go through `dbt/dbt.sh`, which calls `.venv/bin/dbt`.
+your PATH. Always go through `dbt/dbt.sh`, which calls `.venv/bin/dbt` (the uv-built `.venv`; run `uv sync` first).
 
 ## Setup (once)
 ```bash
-uv venv -p python3.12 .venv && uv pip install -p .venv -r dbt/requirements.txt   # from the repo root
+uv sync                      # from the repo root: .venv from uv.lock (dbt is in the `dbt` dependency group)
 dbt/scripts/pull_bronze.sh   # read-only copy of gs://vanta-dune-history-raw/vanta into dbt/data/bronze/
 dbt/dbt.sh debug             # profile + DuckDB connection
 ```

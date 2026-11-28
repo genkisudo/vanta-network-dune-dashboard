@@ -4,7 +4,7 @@ Reads shadow_out/<table>.ndjson (written by replace_table(), byte-identical to t
 the dbt DuckDB file. Compares column names, row counts and every row (as a multiset; numbers to 9 significant
 digits, timestamps to the second). `synced_at` is skipped: it's the fetch time, a few seconds apart.
 Writes a Markdown report to stdout and to $GITHUB_STEP_SUMMARY. Warn-only: exit 0 unless --strict.
-No network, no Dune. Usage: python dbt/scripts/shadow_compare.py --db dbt/prod.duckdb --shadow shadow_out
+No network, no Dune. Usage: uv run python dbt/scripts/shadow_compare.py --db dbt/prod.duckdb --shadow shadow_out
 """
 import argparse, datetime as dt, json, os, sys
 from collections import Counter
@@ -80,9 +80,10 @@ def main():
              "| Table | | Detail |", "|---|---|---|"] + [f"| `{t}` | {icon[s]} | {d} |" for t, s, d in res]
     report = "\n".join(lines) + "\n"
     print(report)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-            f.write(report)
+    for path in (os.environ.get("GITHUB_STEP_SUMMARY"), os.environ.get("ALERTS_FILE") if bad else None):
+        if path:  # a mismatch also goes to ALERTS_FILE -> "Sync alert" issue
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(report)
     return 1 if (bad and args.strict) else 0
 
 

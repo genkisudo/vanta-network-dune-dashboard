@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Sync Bittensor SN8 (Vanta) data from Taostats (new /v1 API) into Dune uploaded tables.
 
-Usage: python3 sync_dune.py [--full]
+Usage: uv run python sync_dune.py [--full] [--no-dune]
 Env:   TAOSTATS_API_KEY, DUNE_API_KEY (required); VALIDATOR_API_KEY (optional: without it the validator table is skipped)
        DUNE_NAMESPACE (default blockchain_explorators), DUNE_PRIVATE (default 0; private uploads return 402 on this Dune plan)
 Tables (full-replace each run, so reruns never duplicate):
@@ -20,7 +20,7 @@ Tables (full-replace each run, so reruns never duplicate):
 Daily history (append-only, only with HISTORY_APPEND=1, i.e. the daily job on main):
   <ns>.vanta_daily_history        1 row per run: SN8 price, reserve, treasury, payouts, traders, volume. Never cleared;
                                   the row is also saved to history_out/ and copied to Cloud Storage by the workflow.
-                                  Rebuild from a bucket copy: python3 sync_dune.py --rebuild-history <folder>
+                                  Rebuild from a bucket copy: uv run python sync_dune.py --rebuild-history <folder>
 Raw landing: every API response of a run is saved untouched to raw_out/<run>/ (gzipped JSON envelopes; validator
   positions excluded). The workflow copies them to Cloud Storage; the future DuckDB/dbt models read them. No extra calls.
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
@@ -505,18 +505,19 @@ def network_snapshot(collateral, positions, now_ms, eliminations=None):
 
 
 def write_step_summary(reason, heading="Validator table skipped", table="vanta_network_snapshot"):
-    """Append a note to the GitHub Actions step summary. No-op locally, and a write error must not fail the run."""
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if not path:
-        return
+    """Append a note to the GitHub Actions step summary and to ALERTS_FILE (the workflow turns that file into a
+    "Sync alert" issue). No-op locally, and a write error must not fail the run."""
     text = (f"### {heading}\n\n"
             f"`{table}` was not updated. The last good rows on Dune were left in place.\n\n"
             f"Reason: {reason}\n")
-    try:
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(text)
-    except OSError as e:
-        log.warning("could not write GitHub step summary: %s", e)
+    for path in (os.environ.get("GITHUB_STEP_SUMMARY"), os.environ.get("ALERTS_FILE")):
+        if not path:
+            continue
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as e:
+            log.warning("could not write %s: %s", path, e)
 
 
 def fetch_network_snapshot():
@@ -885,7 +886,7 @@ def main():
         if not os.environ.get(k):
             log.error("missing env var %s", k)
             return 2
-    if "--rebuild-history" in sys.argv:  # python3 sync_dune.py --rebuild-history <folder with the bucket's .json rows>
+    if "--rebuild-history" in sys.argv:  # uv run python sync_dune.py --rebuild-history <folder with the bucket's .json rows>
         name, n = rebuild_history(sys.argv[sys.argv.index("--rebuild-history") + 1])
         log.info("history rebuilt: %s, %d rows", name, n)
         return 0

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Publish the Vanta payouts dashboard to Dune with the `dune` CLI (idempotent).
 
-Usage: python3 dune/publish.py [--dry-run] [--viz] [query_key | tiles ...]   (--viz also updates table columns, +1 call per query;
+Usage: uv run python dune/publish.py [--dry-run] [--viz] [query_key | tiles ...]   (--viz also updates table columns, +1 call per query;
        --dashboard re-sends all widgets from dashboard.json, +1 call; --pull-dashboard saves the live layout, 1 call)
          (keys limit SQL updates, e.g. kpis)
 

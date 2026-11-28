@@ -1,4 +1,4 @@
-"""Offline tests for sync_dune.py (no network, no real sleeps). Run: python3 -m unittest -v test_sync_dune"""
+"""Offline tests for sync_dune.py (no network, no real sleeps). Run: uv run python -m unittest -v test_sync_dune"""
 import json
 import os
 import shutil
@@ -644,6 +644,15 @@ class Network(_Base):
                 mock.patch.object(s, "validator") as v:
             self.assertIsNone(s.fetch_network_snapshot())
         v.assert_not_called()
+
+    def test_skip_also_goes_to_alerts_file(self):
+        d = tempfile.mkdtemp()
+        alerts = os.path.join(d, "alerts.md")
+        with mock.patch.dict(s.os.environ, {"ALERTS_FILE": alerts}, clear=True):
+            s.write_step_summary("validator API failed: boom")
+        with open(alerts) as f:
+            self.assertIn("validator API failed: boom", f.read())
+        shutil.rmtree(d)
 
     def test_good_fetch_writes_no_summary(self):
         now = int(s.time.time() * 1000)

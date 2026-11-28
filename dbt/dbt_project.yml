@@ -1,5 +1,5 @@
 # Vanta medallion models: bronze = GCS raw files (sources), silver = staging, gold = marts.
-# See docs/dbt-duckdb-plan.md. Run from this folder: ../.venv/bin/dbt build --profiles-dir .
+# See docs/dbt-duckdb-plan.md. Run from the repo root: dbt/dbt.sh build (uses the .venv built by `uv sync`).
 name: vanta
 version: "0.1.0"
 config-version: 2
