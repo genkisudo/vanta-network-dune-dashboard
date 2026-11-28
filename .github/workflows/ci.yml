@@ -1,0 +1,31 @@
+# Offline checks on every PR and push to main. No secrets, no Dune/Taostats/validator calls,
+# so it never touches live data or the free-plan API budget. The daily sync lives in sync.yml.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests
+      - name: Tests (offline, mocked)
+        run: python -m unittest -v test_sync_dune test_publish
+      - name: Dashboard publish dry run (0 Dune calls)
+        # builds every query, viz, tile and the full dashboard layout without calling the dune CLI
+        run: python dune/publish.py --dry-run --viz --dashboard
