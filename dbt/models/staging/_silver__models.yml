@@ -90,3 +90,23 @@ models:
     description: vanta_daily_history rows; is_latest_of_day marks the row that counts for each UTC day.
     columns:
       - {name: synced_at, data_tests: [unique, not_null]}
+
+  - name: stg_hyperliquid__vault
+    description: Vanta Net Exposure Vault (Hyperliquid vaultDetails), newest point of each portfolio period, one row per run.
+    data_tests:
+      - unique: {column_name: run_id}
+    columns:
+      - {name: vault_address, data_tests: [not_null]}
+
+  - name: stg_vanta__transparency
+    description: /api/transparency (self-reported evaluation sales), sales totals + the raw data object, one row per run.
+    data_tests:
+      - unique: {column_name: run_id}
+
+  - name: stg_vanta__eval_sales_daily
+    description: Evaluation sales per day, every run.
+    columns:
+      - {name: day, data_tests: [not_null]}
+
+  - name: stg_vanta__eval_sales_by_size
+    description: Lifetime evaluation sales by account size, every run.

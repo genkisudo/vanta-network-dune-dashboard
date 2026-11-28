@@ -113,7 +113,7 @@ Port the Python unit tests' cases as dbt unit tests (`dbt:adding-dbt-unit-test`)
 `vars`) + `kpis_payouts`. Tests: row counts (`row_count_between`), `positive`, `not_null`, `unique`, `accepted_values`.
 Checked against run `gh46035702130` (2026-11-27): payouts 353 / $1,002,961, reserve 27,706.7 α / $196,926,
 treasury 39,389 TAO / $7,277,352, outflows 426, buyback 177 rows, all exact.
-**Done 2026-11-28:** marts for the SN8 tables (snapshot, pool_history, burns) and the network snapshot; all 10 matched a live run row by row.
+**Done 2026-11-28:** marts for the SN8 tables (snapshot, pool_history, burns), the network snapshot, the HL vault and the three eval-sales tables; all 14 matched a live run row by row.
 **Freshness (done 2026-11-28):** `dbt/dbt.sh source freshness` (offline) checks every bronze source on `fetched_at`
 (`daily_history` on `synced_at`): warn after 30 h, error after 54 h (one / two missed daily runs; looser than the 36 h first planned,
 so a single late cron only warns). `payouts_csv` and `burns_seed` have no timestamp and aren't checked. A stale local pull also trips it.

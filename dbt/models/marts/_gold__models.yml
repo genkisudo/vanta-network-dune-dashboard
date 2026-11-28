@@ -193,3 +193,59 @@ models:
       - {name: volume_window_end, data_type: timestamp}
       - {name: data_lag_hours, data_type: double}
       - {name: synced_at, data_type: timestamp}
+
+  - name: hl_vault_snapshot
+    description: Hyperliquid vault value, PnL, commission, 1 row or 0 when Python would skip it (mirrors fetch_hl_vault).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 0, max: 1}}
+    columns:
+      - {name: vault_address, data_type: varchar, data_tests: [not_null]}
+      - {name: name, data_type: varchar}
+      - {name: leader, data_type: varchar}
+      - {name: account_value_usd, data_type: double}
+      - {name: pnl_all_time_usd, data_type: double}
+      - {name: pnl_30d_usd, data_type: double}
+      - {name: pnl_7d_usd, data_type: double}
+      - {name: pnl_24h_usd, data_type: double}
+      - {name: volume_all_time_usd, data_type: double}
+      - {name: leader_commission, data_type: double}
+      - {name: leader_fraction, data_type: double}
+      - {name: apr, data_type: double}
+      - {name: followers, data_type: bigint}
+      - {name: is_closed, data_type: integer}
+      - {name: as_of, data_type: timestamp}
+      - {name: synced_at, data_type: timestamp}
+
+  - name: vanta_eval_sales_daily
+    description: Self-reported evaluation sales per day (mirrors fetch_eval_sales); empty when the tables are skipped.
+    config: {contract: {enforced: true}}
+    columns:
+      - {name: day, data_type: timestamp, data_tests: [not_null, unique]}
+      - {name: usd, data_type: double, data_tests: [not_null]}
+      - {name: card_usd, data_type: double}
+      - {name: crypto_usd, data_type: double}
+      - {name: sales, data_type: bigint}
+
+  - name: vanta_eval_sales_by_size
+    description: Self-reported lifetime evaluation sales by account size (mirrors fetch_eval_sales).
+    config: {contract: {enforced: true}}
+    columns:
+      - {name: size_usd, data_type: double}
+      - {name: sales, data_type: bigint}
+      - {name: usd, data_type: double}
+
+  - name: vanta_eval_sales_totals
+    description: Self-reported evaluation sales lifetime totals, 1 row or 0 when skipped (mirrors fetch_eval_sales).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 0, max: 1}}
+    columns:
+      - {name: net_usd, data_type: double, data_tests: [not_null, positive]}
+      - {name: card_net_usd, data_type: double}
+      - {name: crypto_usd, data_type: double}
+      - {name: sales, data_type: bigint}
+      - {name: last_30d_usd, data_type: double}
+      - {name: since, data_type: timestamp}
+      - {name: as_of, data_type: timestamp}
+      - {name: synced_at, data_type: timestamp}

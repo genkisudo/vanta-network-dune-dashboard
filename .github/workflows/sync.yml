@@ -77,7 +77,7 @@ jobs:
           key: sn8-burns-${{ github.run_id }}-${{ github.run_attempt }}   # caches are immutable: a new one every run
       - name: dbt shadow comparison (warn only; local files, no Dune or API calls)
         # Builds the gold marts from this run's raw files and compares them row by row with what the sync sent
-        # (shadow_out/). Exit criterion for the switch-over: 7 consecutive daily runs with 10/10 matches.
+        # (shadow_out/). Exit criterion for the switch-over: 7 consecutive daily runs with 14/14 matches.
         if: always() && hashFiles('shadow_out/*.ndjson') != ''
         continue-on-error: true
         run: |
