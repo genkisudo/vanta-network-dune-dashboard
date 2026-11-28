@@ -104,6 +104,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - **Pagination:** `limit=200`, follows `pagination.next_page`, capped at 100 pages.
 - **Burns are incremental:** cached in `state/sn8_burns.json` keyed by `block|extrinsic_id|hotkey|coldkey|amount`. Each run re-fetches from (max cached block − 600 blocks, ~2 h) to catch late indexing; the cache is written atomically (`.tmp` + `os.replace`).
 - **Safety check:** if pool history, burns, ledger payouts, the all-rails payout total, reserve outflows or buyback events come back empty, or the reserve alpha balance or the treasury total is 0, the run aborts **before** clearing Dune tables.
+- **Optional tables** (HL vault, eval sales) upload after the daily history row, via `optional_upload()`: an empty table is left untouched (never cleared) and a Dune error is logged + noted in the job summary without failing the run.
 - **Insert verification:** raises if Dune's `rows_written` differs from the rows sent.
 - **Dune plan:** private uploads return HTTP 402 ("Private data uploads are not enabled for this account"), so tables must stay public (`DUNE_PRIVATE=0`).
 - Pool history is de-duplicated by `block_number`.

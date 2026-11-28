@@ -658,6 +658,22 @@ EVAL_TOTALS_SCHEMA = [col("net_usd", D, False), col("card_net_usd", D), col("cry
                       col("last_30d_usd", D), col("since", T), col("as_of", T), col("synced_at", T, False)]
 
 
+def optional_upload(label, tables):
+    """Upload optional tables (HL vault, eval sales). An empty table is skipped (kept as is), and a Dune error is
+    logged and noted in the job summary instead of failing the run, so the core tables and history are unaffected."""
+    names = []
+    for name, description, schema, rows in tables:
+        if not rows:
+            log.warning("%s: %s has no rows, left untouched", label, name)
+            continue
+        try:
+            names.append(replace_table(name, description, schema, rows))
+        except Exception as e:
+            log.warning("%s: upload of %s failed: %s", label, name, e)
+            write_step_summary(str(e), heading=f"{label} upload failed", table=name)
+    return names
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.FileHandler(LOG), logging.StreamHandler(sys.stdout)])
@@ -711,19 +727,19 @@ def main():
         if network:
             log.info("fetched: network %s", network[0])
             names.append(replace_table("vanta_network_snapshot", "Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA, network))
+        append_history(history_row(snap, payouts, totals, reserve, treasury, network))  # before the optional uploads
         if hl_vault:
             log.info("fetched: hl vault %s", hl_vault[0])
-            names.append(replace_table("hl_vault_snapshot", f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA, hl_vault))
+            names += optional_upload("Hyperliquid vault", [("hl_vault_snapshot", f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA, hl_vault)])
         if eval_sales:
             daily, by_size, etotals = eval_sales
             log.info("fetched: eval sales %d days, %s", len(daily), etotals[0])
             src = f"Self-reported by Vanta, from {TRANSPARENCY_URL}"
-            names += [
-                replace_table("vanta_eval_sales_daily", f"Vanta evaluation sales per day (USD, card + crypto, count). {src}.", EVAL_DAILY_SCHEMA, daily),
-                replace_table("vanta_eval_sales_by_size", f"Vanta evaluation sales by account size, lifetime (size_usd NULL = no size given by Vanta). {src}.", EVAL_SIZE_SCHEMA, by_size),
-                replace_table("vanta_eval_sales_totals", f"Vanta evaluation sales lifetime totals (net USD). {src}.", EVAL_TOTALS_SCHEMA, etotals),
-            ]
-        append_history(history_row(snap, payouts, totals, reserve, treasury, network))
+            names += optional_upload("Evaluation sales", [
+                ("vanta_eval_sales_daily", f"Vanta evaluation sales per day (USD, card + crypto, count). {src}.", EVAL_DAILY_SCHEMA, daily),
+                ("vanta_eval_sales_by_size", f"Vanta evaluation sales by account size, lifetime (size_usd NULL = no size given by Vanta). {src}.", EVAL_SIZE_SCHEMA, by_size),
+                ("vanta_eval_sales_totals", f"Vanta evaluation sales lifetime totals (net USD). {src}.", EVAL_TOTALS_SCHEMA, etotals),
+            ])
     except Exception as e:
         log.exception("sync FAILED: %s", e)
         return 1
