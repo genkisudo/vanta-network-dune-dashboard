@@ -198,7 +198,7 @@ https://taostats.io/account/5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK/tra
 
 Vanta Trading reserve wallet (SN8 held to pay Vanta Trading traders): 5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn
 
-**Roles per the user (2026-11-28):** `5EBzTWPQ…EmuYn` (`RESERVE` in code) is the **Vanta Trading miner wallet**, used for buybacks, burns and alpha transfers related to Vanta Trading activity. `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (`TREASURY`) is the **SN8 owner / primary address**: in Bittensor subnets the owner address is the project's main treasury/control wallet. The code constants and dashboard labels ("Reserve", "Treasury reserve") are unchanged so far.
+**Roles per the user (2026-11-28):** `5EBzTWPQ…EmuYn` (`RESERVE` in code) is the **Vanta Trading miner wallet**, used for buybacks, burns and alpha transfers related to Vanta Trading activity. `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (`TREASURY`) is the **SN8 owner / primary address**: in Bittensor subnets the owner address is the project's main treasury/control wallet. The code constants and dashboard labels ("Reserve", "Treasury reserve") stay as they are (decided 2026-11-28: do not rename).
 
 Base USDC payout wallet (pays traders): 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 (checked 2026-11-28: it sent all 12 sampled Base payouts from `payouts.csv`; it has EIP-7702 delegation code)
 
