@@ -27,7 +27,7 @@ jobs:
       - name: Lint (ruff, errors only; rules in ruff.toml)
         run: ruff check --output-format github .
       - name: Tests (offline, mocked)
-        run: python -m unittest -v test_sync_dune test_publish
+        run: python -m unittest -v test_sync_dune test_publish test_upload_marts
       - name: Dashboard publish dry run (0 Dune calls)
         # builds every query, viz, tile and the full dashboard layout without calling the dune CLI
         run: python dune/publish.py --dry-run --viz --dashboard
