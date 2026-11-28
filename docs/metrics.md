@@ -17,6 +17,7 @@ Status: **live** = on the Dune dashboard; **planned** = agreed, not built yet.
 | Average / median / largest payout | Mean, exact median (sorted array, not `approx_percentile`) and maximum of on-chain payout amounts in USD | `vanta_payouts` | live |
 | Last 30 days | Sum of on-chain payouts with `ts` in the 30 days before the query runs | `vanta_payouts` | live |
 | Top 10 / last 10 payouts | The 10 largest and the 10 most recent on-chain payouts | `vanta_payouts` | live |
+| Payouts verified on-chain | Base USDC ledger payouts whose tx sent the same USDC amount (±$10, for rounding/fees; both sides summed per tx_hash) from payout wallet `0xdfbe…1ab3`. Tile = verified USD; table adds count and %. SN8 payouts on Bittensor aren't checked (not indexed by Dune). 329/329, $954,219 on 2026-11-28 | `vanta_payouts` + Dune `tokens.transfers` (Base) in `verify_payouts.sql` | live |
 
 ## Evaluation sales (Vanta transparency page, self-reported)
 

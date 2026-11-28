@@ -72,6 +72,10 @@ QUERIES = [  # (key, query name, viz name, viz options)
         "seriesOptions": {  # black and white: black columns, grey line
             "paid_usd": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Paid per week", "color": "#111111"},
             "cumulative_usd": {"type": "line", "yAxis": 1, "zIndex": 1, "name": "Cumulative", "color": "#9E9E9E"}}}),
+    ("verify_payouts", "Vanta payouts verified on-chain", "Payouts verified on-chain", cols(
+        ("verified_payouts", "Payouts verified on Base"), ("verified_usd", "Verified (USD)"),
+        ("verified_pct", "Verified (%)"), ("checked_through", "Checked through (UTC)"),
+        hidden=("base_payouts",))),
     ("eval_sales", "Vanta evaluation sales", "Evaluation sales", cols(
         ("net_usd", "Net sales (USD, lifetime)"), ("sales", "Evaluations sold"), ("card_net_usd", "Card, net (USD)"),
         ("crypto_usd", "Crypto (USD)"), ("last_30d_usd", "Last 30 days (USD)"), ("avg_sale_usd", "Average sale (USD)"),
@@ -119,6 +123,8 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
      {**counter("leader_commission_pct", "Share of depositor profits"), "stringSuffix": "%"}),
     ("tile_eval_sales", "eval_sales", "Evaluation sales",
      counter("net_usd", "Sales of evaluations, net, self-reported", "$")),
+    ("tile_verified", "verify_payouts", "Payouts verified on-chain",
+     counter("verified_usd", "Base USDC ledger payouts matched to on-chain transfers", "$")),
     ("tile_traders", "network", "Total traders", counter("total_traders", "Incl. eliminated")),
     ("tile_funded", "network", "Funded traders",
      counter("funded_traders", "Ever funded, incl. eliminated")),
