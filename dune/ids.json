@@ -68,5 +68,16 @@
   },
   "tile_hl_commission": {
     "viz_id": 13261614
+  },
+  "eval_sales": {
+    "query_id": 9207255,
+    "viz_id": 13261703
+  },
+  "eval_sales_weekly": {
+    "query_id": 9207257,
+    "viz_id": 13261706
+  },
+  "tile_eval_sales": {
+    "viz_id": 13261707
   }
 }

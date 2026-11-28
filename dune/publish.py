@@ -72,6 +72,20 @@ QUERIES = [  # (key, query name, viz name, viz options)
         "seriesOptions": {  # black and white: black columns, grey line
             "paid_usd": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Paid per week", "color": "#111111"},
             "cumulative_usd": {"type": "line", "yAxis": 1, "zIndex": 1, "name": "Cumulative", "color": "#9E9E9E"}}}),
+    ("eval_sales", "Vanta evaluation sales", "Evaluation sales", cols(
+        ("net_usd", "Net sales (USD, lifetime)"), ("sales", "Evaluations sold"), ("card_net_usd", "Card, net (USD)"),
+        ("crypto_usd", "Crypto (USD)"), ("last_30d_usd", "Last 30 days (USD)"), ("avg_sale_usd", "Average sale (USD)"),
+        ("since", "Since"), ("as_of", "As of (UTC)"))),
+    ("eval_sales_weekly", "Vanta weekly evaluation sales", "Evaluation sales per week (USD)", {  # stacked bar chart
+        "globalSeriesType": "column", "sortX": True, "legend": {"enabled": True}, "series": {"stacking": "stack"},
+        "xAxis": {"title": {"text": "Week"}},
+        "yAxis": [{"title": {"text": "Sales per week (USD)"}}, {"title": {"text": "Cumulative (USD)"}, "opposite": True}],
+        "columnMapping": {"week": "x", "card_usd": "y", "crypto_usd": "y", "cumulative_usd": "y"},
+        "seriesOptions": {  # black and white, like the payouts chart
+            "card_usd": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Card", "color": "#111111"},
+            "crypto_usd": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Crypto", "color": "#9E9E9E"},
+            "cumulative_usd": {"type": "line", "yAxis": 1, "zIndex": 1, "name": "Cumulative", "color": "#555555",
+                               "stacking": None}}}),
 ]
 
 
@@ -103,6 +117,8 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
     ("tile_hl_pnl", "hl_vault", "HL vault PnL", counter("pnl_all_time_usd", "All time", "$")),
     ("tile_hl_commission", "hl_vault", "HL leader commission",
      {**counter("leader_commission_pct", "Share of depositor profits"), "stringSuffix": "%"}),
+    ("tile_eval_sales", "eval_sales", "Evaluation sales",
+     counter("net_usd", "Sales of evaluations, net, self-reported", "$")),
     ("tile_traders", "network", "Total traders", counter("total_traders", "Incl. eliminated")),
     ("tile_funded", "network", "Funded traders",
      counter("funded_traders", "Ever funded, incl. eliminated")),

@@ -60,6 +60,7 @@ DISTRIBUTION = "5FX6TJDEeJ2yYfC7uhaVDE6tBo6aAGNhfpHkeCJHFH5oEhk2"  # primary Van
 PAYOUTS_SINCE = "2026-06-01"
 VERIFY_URL = "https://www.vantatrading.io/verify.json"  # Vanta's public totals (all rails incl. bank/Stripe), no key needed
 PAYOUTS_CSV_URL = "https://www.vantatrading.io/verify/payouts.csv"  # per-payout ledger; verify.json's `payouts` list briefly went missing on 2026-11-24
+TRANSPARENCY_URL = "https://www.vantatrading.io/api/transparency"  # evaluation sales etc. (self-reported, no key); not /data/transparency.json, a stale fallback
 VERIFY_RETRIES = 3      # retries on network errors / 429 / 5xx, backoff 15s, 30s, 45s
 HL_INFO_URL = "https://api.hyperliquid.xyz/info"  # Hyperliquid public info API, no key
 HL_VAULT = "0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1"  # Vanta Net Exposure Vault on Hyperliquid
@@ -298,7 +299,7 @@ def verify_get(url):
     if r.status_code != 200:
         raise RuntimeError(f"{url} -> HTTP {r.status_code}: {r.text[:300]}")
     try:
-        body = json.loads(r.text) if url.endswith(".json") else r.text  # verify.json as JSON, payouts.csv as its own file
+        body = json.loads(r.text) if url.endswith(".json") or "/api/" in url else r.text  # verify.json as JSON, payouts.csv as its own file
     except ValueError:
         body = r.text
     raw_save("vanta", url, None, body)
@@ -331,6 +332,31 @@ def fetch_payout_totals():
         "generated_at": ts(j["generated_at"]) if j.get("generated_at") else None,
         "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }]
+
+
+def fetch_eval_sales():
+    """Vanta's self-reported evaluation sales from /api/transparency: (daily rows, by-size rows, 1 totals row).
+    Returns None on any failure or a zero total: like the HL vault step, it skips only its own tables."""
+    try:
+        j = verify_get(TRANSPARENCY_URL).json()
+        d = j.get("data") if j.get("ok") else None
+        sales = (d or {}).get("sales") or {}
+        if not num(sales.get("netUsd")) or not sales.get("daily"):
+            raise RuntimeError("transparency: no sales total or daily rows")
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        daily = [{"day": r["date"][:10] + "T00:00:00Z", "usd": num(r.get("usd")), "card_usd": num(r.get("cardUsd")),
+                  "crypto_usd": num(r.get("cryptoUsd")), "sales": r.get("count")} for r in sales["daily"] if r.get("date")]
+        by_size = [{"size_usd": num(r.get("sizeUsd")), "sales": r.get("count"), "usd": num(r.get("usd"))}
+                   for r in ((d.get("evaluations") or {}).get("bySize") or [])]
+        totals = [{"net_usd": num(sales["netUsd"]), "card_net_usd": num(sales.get("cardNetUsd")),
+                   "crypto_usd": num(sales.get("cryptoUsd")), "sales": sales.get("count"),
+                   "last_30d_usd": num(sales.get("last30dUsd")), "since": d["sinceIso"][:10] + "T00:00:00Z" if d.get("sinceIso") else None,
+                   "as_of": ts(d["asOfIso"]) if d.get("asOfIso") else None, "synced_at": now}]
+        return sorted(daily, key=lambda r: r["day"]), by_size, totals
+    except Exception as e:
+        log.warning("evaluation sales skipped: %s", e)
+        write_step_summary(str(e), heading="Evaluation sales tables skipped", table="vanta_eval_sales_*")
+        return None
 
 
 def fetch_reserve():
@@ -626,6 +652,11 @@ HL_VAULT_SCHEMA = [col("vault_address", V, False), col("name", V), col("leader",
     "account_value_usd", "pnl_all_time_usd", "pnl_30d_usd", "pnl_7d_usd", "pnl_24h_usd", "volume_all_time_usd",
     "leader_commission", "leader_fraction", "apr")] + [col("followers", I), col("is_closed", B), col("as_of", T), col("synced_at", T)]
 
+EVAL_DAILY_SCHEMA = [col("day", T, False), col("usd", D, False), col("card_usd", D), col("crypto_usd", D), col("sales", I)]
+EVAL_SIZE_SCHEMA = [col("size_usd", D), col("sales", I), col("usd", D)]
+EVAL_TOTALS_SCHEMA = [col("net_usd", D, False), col("card_net_usd", D), col("crypto_usd", D), col("sales", I),
+                      col("last_30d_usd", D), col("since", T), col("as_of", T), col("synced_at", T, False)]
+
 
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
@@ -656,6 +687,7 @@ def main():
         treasury = fetch_treasury()
         network = fetch_network_snapshot()  # validator API: None = skip only this table
         hl_vault = fetch_hl_vault()  # Hyperliquid API: None = skip only this table
+        eval_sales = fetch_eval_sales()  # Vanta /api/transparency: None = skip only these tables
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
                  len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
                  payouts[-1]["ts"] if payouts else None, len(outflows), reserve[0]["alpha_balance"], reserve[0]["total_usd"])
@@ -682,6 +714,15 @@ def main():
         if hl_vault:
             log.info("fetched: hl vault %s", hl_vault[0])
             names.append(replace_table("hl_vault_snapshot", f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA, hl_vault))
+        if eval_sales:
+            daily, by_size, etotals = eval_sales
+            log.info("fetched: eval sales %d days, %s", len(daily), etotals[0])
+            src = f"Self-reported by Vanta, from {TRANSPARENCY_URL}"
+            names += [
+                replace_table("vanta_eval_sales_daily", f"Vanta evaluation sales per day (USD, card + crypto, count). {src}.", EVAL_DAILY_SCHEMA, daily),
+                replace_table("vanta_eval_sales_by_size", f"Vanta evaluation sales by account size, lifetime (size_usd NULL = no size given by Vanta). {src}.", EVAL_SIZE_SCHEMA, by_size),
+                replace_table("vanta_eval_sales_totals", f"Vanta evaluation sales lifetime totals (net USD). {src}.", EVAL_TOTALS_SCHEMA, etotals),
+            ]
         append_history(history_row(snap, payouts, totals, reserve, treasury, network))
     except Exception as e:
         log.exception("sync FAILED: %s", e)

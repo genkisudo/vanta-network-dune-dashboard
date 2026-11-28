@@ -28,9 +28,18 @@
       }
     },
     {
+      "position": {
+        "col": 0,
+        "row": 25,
+        "size_x": 6,
+        "size_y": 3
+      },
+      "text": "## Evaluation Sales\n---\n**Evaluation sales** = Vanta's net sales of trader evaluations since 2026-02-25, card and crypto, as self-reported on its [transparency page](https://www.vantatrading.io/transparency) (not verifiable on-chain). Synced daily; the current week is partial."
+    },
+    {
       "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha × pool price × TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`.\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.",
       "position": {
-        "row": 25,
+        "row": 44,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -39,7 +48,7 @@
     {
       "text": "## Network\n---\nFrom the Vanta validator API. **Traders** include eliminated accounts. **Funded traders** = ever funded by passing an evaluation or buying Instant Funded, eliminated included. **30-day volume** is USD notional, with a ~24 h data delay.",
       "position": {
-        "row": 39,
+        "row": 58,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -48,7 +57,7 @@
     {
       "text": "## Buyback\n---\nSN8 stake events of the buyback wallet `5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK`. **Received** = alpha bought with TAO + alpha transferred in; **Deployed** = alpha transferred out. USD at settlement price.",
       "position": {
-        "row": 49,
+        "row": 68,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -57,7 +66,7 @@
     {
       "text": "## Hyperliquid Vault\n---\n[Vanta Net Exposure Vault](https://app.hyperliquid.xyz/vaults/0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1) `0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1`, from Hyperliquid's public API. **Value** = vault account value; **PnL** = all-time profit and loss in USD; **Commission** = share of depositor profits the vault leader takes.",
       "position": {
-        "row": 60,
+        "row": 79,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -66,7 +75,7 @@
     {
       "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer.\n\n**Largest payouts and live feed below.**",
       "position": {
-        "row": 71,
+        "row": 90,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -111,9 +120,36 @@
       }
     },
     {
+      "position": {
+        "col": 0,
+        "row": 28,
+        "size_x": 6,
+        "size_y": 4
+      },
+      "query": "tile_eval_sales"
+    },
+    {
+      "position": {
+        "col": 0,
+        "row": 32,
+        "size_x": 6,
+        "size_y": 8
+      },
+      "query": "eval_sales_weekly"
+    },
+    {
+      "position": {
+        "col": 0,
+        "row": 40,
+        "size_x": 6,
+        "size_y": 4
+      },
+      "query": "eval_sales"
+    },
+    {
       "query": "tile_reserve",
       "position": {
-        "row": 28,
+        "row": 47,
         "col": 0,
         "size_x": 3,
         "size_y": 4
@@ -122,7 +158,7 @@
     {
       "query": "tile_treasury",
       "position": {
-        "row": 28,
+        "row": 47,
         "col": 3,
         "size_x": 3,
         "size_y": 4
@@ -131,7 +167,7 @@
     {
       "query": "treasury",
       "position": {
-        "row": 32,
+        "row": 51,
         "col": 0,
         "size_x": 6,
         "size_y": 4
@@ -140,7 +176,7 @@
     {
       "query": "tile_traders",
       "position": {
-        "row": 42,
+        "row": 61,
         "col": 0,
         "size_x": 2,
         "size_y": 4
@@ -149,7 +185,7 @@
     {
       "query": "tile_funded",
       "position": {
-        "row": 42,
+        "row": 61,
         "col": 2,
         "size_x": 2,
         "size_y": 4
@@ -158,7 +194,7 @@
     {
       "query": "tile_volume",
       "position": {
-        "row": 42,
+        "row": 61,
         "col": 4,
         "size_x": 2,
         "size_y": 4
@@ -167,7 +203,7 @@
     {
       "query": "network",
       "position": {
-        "row": 46,
+        "row": 65,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -176,7 +212,7 @@
     {
       "query": "tile_buyback_received",
       "position": {
-        "row": 52,
+        "row": 71,
         "col": 0,
         "size_x": 3,
         "size_y": 4
@@ -185,7 +221,7 @@
     {
       "query": "tile_buyback_deployed_usd",
       "position": {
-        "row": 52,
+        "row": 71,
         "col": 3,
         "size_x": 3,
         "size_y": 4
@@ -194,7 +230,7 @@
     {
       "query": "buyback",
       "position": {
-        "row": 56,
+        "row": 75,
         "col": 0,
         "size_x": 6,
         "size_y": 4
@@ -203,7 +239,7 @@
     {
       "query": "tile_hl_value",
       "position": {
-        "row": 63,
+        "row": 82,
         "col": 0,
         "size_x": 2,
         "size_y": 4
@@ -212,7 +248,7 @@
     {
       "query": "tile_hl_pnl",
       "position": {
-        "row": 63,
+        "row": 82,
         "col": 2,
         "size_x": 2,
         "size_y": 4
@@ -221,7 +257,7 @@
     {
       "query": "tile_hl_commission",
       "position": {
-        "row": 63,
+        "row": 82,
         "col": 4,
         "size_x": 2,
         "size_y": 4
@@ -230,7 +266,7 @@
     {
       "query": "hl_vault",
       "position": {
-        "row": 67,
+        "row": 86,
         "col": 0,
         "size_x": 6,
         "size_y": 4
@@ -239,7 +275,7 @@
     {
       "query": "top_payouts",
       "position": {
-        "row": 74,
+        "row": 93,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -248,7 +284,7 @@
     {
       "query": "last_payouts",
       "position": {
-        "row": 82,
+        "row": 101,
         "col": 0,
         "size_x": 6,
         "size_y": 8
