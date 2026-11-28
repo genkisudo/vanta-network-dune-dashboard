@@ -3,7 +3,7 @@
 Context file for AI agents working on this project. Read this before changing or running the code.
 
 ## Goal
-Track **Vanta Trading payouts** (on-chain trader payouts in USD, from Vanta's public ledger) and the **on-chain reserve balance** on a public Dune dashboard. Payouts come from Vanta's public ledger (`https://www.vantatrading.io/verify/payouts.csv` rows, `verify.json` lifetime totals incl. bank); SN8 market and reserve data come from the Taostats explorer API, because Dune does not index Bittensor.
+Track **Vanta Trading payouts** (on-chain trader payouts in USD, from Vanta's public ledger) and the **on-chain reserve balance** on a public Dune dashboard. Payouts come from Vanta's public ledger (`https://www.vantatrading.io/verify/payouts.csv` rows, `verify.json` lifetime totals incl. bank); SN8 market and reserve data come from the Taostats explorer API, because Dune does not index Bittensor. Since 2026-11-28 it also tracks **evaluation sales** (Vanta's main revenue line, self-reported) from `https://www.vantatrading.io/api/transparency`; see "Evaluation sales (revenue)" below.
 
 ## What it does
 `sync_dune.py` pulls on-chain market data for **Vanta**, Bittensor subnet 8 (`netuid = 8`, formerly Taoshi/PTN), from the **Taostats** API (`https://api.taostats.io`, new `/v1` endpoints) and uploads it to **Dune** as uploaded tables (`https://api.dune.com/api/v1/uploads`), so it can be queried and charted in Dune dashboards.
@@ -47,6 +47,13 @@ Each run **fully replaces** every table (create-if-missing → clear → insert 
 - Free Taostats plan: `/v1/alpha/portfolio` returns 403, so the reserve balance comes from `/v1/accounts/{address}` `alpha_balances` (netuid 8, summed across hotkeys).
 - **Buyback tiles** (`dune/buyback.sql`, like Vanta's dashboard): *Lifetime assets received* = Σ `usd_value` of `buy` + `transfer_in`; *Alpha deployed (USD)* = Σ `usd_value` of `transfer_out` ($298,140 on 2026-11-22; the α-count tile was removed 2026-11-24, `deployed_alpha` stays in the query). Checked 2026-11-22 against Vanta's figures: deployed 38,180.01 α is an exact match. Received is $298,826 vs Vanta's $298,415 (+0.14%; the purchases alone are $293,666). The wallet held 0 SN8 alpha. More alpha left the wallet than came in (38,180 out vs 38,096 in), probably because of staking yield.
 - **Dashboard reserve** = SN8 reserve USD (`vanta_reserve_snapshot.total_usd`) + USDC held by the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`, computed in `dune/kpis.sql` from Dune's native Base transfers.
+
+### Evaluation sales (revenue, added 2026-11-28)
+- **Source:** `GET https://www.vantatrading.io/api/transparency` (`TRANSPARENCY_URL`): public, no key, returns `{ok, data}`, refreshed by Vanta daily at ~06:00 UTC (`data.asOfIso`). It's the feed behind https://www.vantatrading.io/transparency ("Sales of evaluations"). Fetched with `verify_get()` (same retries, raw copy saved), 1 call per run. **Never use `/data/transparency.json`**: it's the page's committed fallback snapshot and was stale (as of 2026-11-18: $514,717 / 2,218 sales vs the live $596,513 / 2,462). The page shows whichever of the two is newer.
+- **Synced** (`fetch_eval_sales()` → `vanta_eval_sales_daily`, `_by_size`, `_totals`): `sales.netUsd`, `cardNetUsd`, `cryptoUsd`, `count`, `last30dUsd`, `sales.daily[]` (`date, usd, cardUsd, cryptoUsd, count`), `evaluations.bySize[]` (`sizeUsd, count, usd`; one bucket has `sizeUsd: null`, 20 sales / $15,648 on 2026-11-28). A failure or zero total skips only these tables (last good data kept).
+- **Checked 2026-11-28:** the daily rows add up exactly to `netUsd` ($596,512.74) and `count` (2,462), since 2026-02-25. `dune query run` on 9207255 / 9207257 matched the page.
+- **In the feed but not synced yet:** `evaluations.dailyBySize`, `passed` / `failed` / `inProgress` / `instant` / `passRatePct` (17.4% on 2026-11-18) and a daily passed/failed series, `lifespan` (median/avg days, days to pass/fail), `activeAccounts` by stage (evaluation/funded/grow/pro, with daily history), `traders` (signups, paid, new paid, daily), `funnel` (signups → paid → passed), `simulatedFunded`. This could cover the on-hold pass-rate step ("Validator data", step 3) without the validator API, but these are Vanta's own numbers, not Payout Junction's rules.
+- **Caveats:** self-reported by Vanta, not verifiable on-chain (unlike payouts), so the dashboard labels it so. "Net" is Vanta's word; it's probably net of refunds, but that's unconfirmed. Evaluation sales are not all of Vanta's revenue (e.g. SN8 emissions and the HL vault commission are separate), so don't call the tile "revenue".
 
 ## Daily history (append-only, added 2026-11-24)
 - Each daily run on `main` writes one row to `history_out/<synced_at>.json`, appends it to `vanta_daily_history` on Dune (create-if-missing → insert, **no clear**), and the workflow copies the file to Cloud Storage: `gs://vanta-dune-history-raw/vanta/daily/YYYY/MM/<synced_at>.json`. The bucket is the source of truth; the file is also kept in the run's `sync-log` artifact.
@@ -188,7 +195,9 @@ https://taostats.io/account/5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK/tra
 
 Vanta Trading reserve wallet (SN8 held to pay Vanta Trading traders): 5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn
 
-Base USDC payout wallet (pays traders): 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3
+Base USDC payout wallet (pays traders): 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 (checked 2026-11-28: it sent all 12 sampled Base payouts from `payouts.csv`; it has EIP-7702 delegation code)
+
+Base USDC wallet given by the user as "where USDC payouts go" (2026-11-28, **unconfirmed, not used in any metric**): 0xEd1ef9054A7E3A3F1274F3d5e5445d2fbe8Ef509. Checked 2026-11-28 (Base RPC + one Dune `tokens.transfers` query): a plain wallet (EOA, ~5,548 txs sent), active only since 2026-11-12; 9,629 USDC transfers in from 6,570 addresses (median $13) and 8,331 out to 1,430 addresses, ~$2.75M each way in 16 days; it never appears in Vanta's `payouts.csv` and has no USDC transfers with the payout wallet 0xdfbe…1ab3. That looks like an exchange, payment-processor or bridge hot wallet rather than Vanta's payout flow. Confirm with Vanta (or trace a known payout) before using it.
 
 Primary Vanta Trading alpha distribution wallet (label pending Vanta confirmation): 5FX6TJDEeJ2yYfC7uhaVDE6tBo6aAGNhfpHkeCJHFH5oEhk2
 
