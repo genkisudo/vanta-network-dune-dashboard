@@ -226,6 +226,39 @@ class HLVault(_Base):
             self.assertIsNone(s.fetch_hl_vault())
 
 
+class EvalSales(_Base):
+    BODY = {"ok": True, "data": {"asOfIso": "2026-11-28T06:00:20Z", "sinceIso": "2026-02-25", "sales": {
+        "netUsd": 596512.74, "cardNetUsd": 387728.89, "cryptoUsd": 208783.85, "count": 2462, "last30dUsd": 221527,
+        "daily": [{"date": "2026-11-27", "usd": 6282, "cardUsd": 3761, "cryptoUsd": 2521, "count": 25},
+                  {"date": "2026-02-25", "usd": 149, "cardUsd": 149, "cryptoUsd": 0, "count": 1}]},
+        "evaluations": {"bySize": [{"sizeUsd": 1000, "count": 337, "usd": 2804.45}]}}}
+
+    def get(self, body):
+        return mock.patch.object(s, "verify_get", return_value=mock.Mock(json=lambda: body))
+
+    def test_rows(self):
+        with self.get(self.BODY):
+            daily, by_size, totals = s.fetch_eval_sales()
+        self.assertEqual([r["day"] for r in daily], ["2026-02-25T00:00:00Z", "2026-11-27T00:00:00Z"])
+        self.assertEqual((daily[1]["usd"], daily[1]["card_usd"], daily[1]["crypto_usd"], daily[1]["sales"]), (6282, 3761, 2521, 25))
+        self.assertEqual(by_size, [{"size_usd": 1000, "sales": 337, "usd": 2804.45}])
+        t = totals[0]
+        self.assertEqual((t["net_usd"], t["sales"], t["since"], t["as_of"]), (596512.74, 2462, "2026-02-25T00:00:00Z", "2026-11-28T06:00:20Z"))
+
+    def test_zero_total_skips(self):
+        body = json.loads(json.dumps(self.BODY)); body["data"]["sales"]["netUsd"] = 0
+        with self.get(body):
+            self.assertIsNone(s.fetch_eval_sales())
+
+    def test_not_ok_skips(self):
+        with self.get({"ok": False}):
+            self.assertIsNone(s.fetch_eval_sales())
+
+    def test_failure_skips(self):
+        with mock.patch.object(s, "verify_get", side_effect=RuntimeError("HTTP 500")):
+            self.assertIsNone(s.fetch_eval_sales())
+
+
 class Buyback(_Base):
     def test_directions(self):
         ev = lambda a, t, x: {"timestamp": "2026-10-01T00:00:00.000Z", "block_number": 1, "extrinsic_id": x, "action": a,
@@ -321,6 +354,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
+                mock.patch.object(s, "fetch_eval_sales", return_value=None), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)
         d.assert_not_called()
@@ -340,6 +374,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 0.0, "total_usd": 0.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
+                mock.patch.object(s, "fetch_eval_sales", return_value=None), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)
         d.assert_not_called()
@@ -359,6 +394,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
+                mock.patch.object(s, "fetch_eval_sales", return_value=None), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)
         d.assert_not_called()
@@ -378,10 +414,33 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
+                mock.patch.object(s, "fetch_eval_sales", return_value=None), \
                 mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
             self.assertEqual(s.main(), 0)
         self.assertEqual(rep.call_count, 9)
         self.assertNotIn("vanta_network_snapshot", [c.args[0] for c in rep.call_args_list])
+
+
+    def test_eval_sales_tables_written(self):
+        rows = [{"ts": "t", "block_number": 1}]
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "fetch_snapshot", return_value=rows), \
+                mock.patch.object(s, "fetch_pool_history", return_value=rows), \
+                mock.patch.object(s, "fetch_burns", return_value=rows), \
+                mock.patch.object(s, "fetch_vanta_payouts", return_value=[{"amount_usd": 1.0, "ts": "t"}]), \
+                mock.patch.object(s, "fetch_payout_totals", return_value=TOTALS), \
+                mock.patch.object(s, "fetch_outflows", return_value=rows), \
+                mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_buyback", return_value=rows), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
+                mock.patch.object(s, "fetch_hl_vault", return_value=None), \
+                mock.patch.object(s, "fetch_eval_sales", return_value=([{"day": "d"}], [{"size_usd": 1}], [{"net_usd": 1.0}])), \
+                mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
+            self.assertEqual(s.main(), 0)
+        self.assertEqual(rep.call_count, 12)
+        self.assertEqual([c.args[0] for c in rep.call_args_list][-3:], ["vanta_eval_sales_daily", "vanta_eval_sales_by_size", "vanta_eval_sales_totals"])
 
 
 class History(_Base):
