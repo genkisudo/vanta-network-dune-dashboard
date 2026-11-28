@@ -505,18 +505,19 @@ def network_snapshot(collateral, positions, now_ms, eliminations=None):
 
 
 def write_step_summary(reason, heading="Validator table skipped", table="vanta_network_snapshot"):
-    """Append a note to the GitHub Actions step summary. No-op locally, and a write error must not fail the run."""
-    path = os.environ.get("GITHUB_STEP_SUMMARY")
-    if not path:
-        return
+    """Append a note to the GitHub Actions step summary and to ALERTS_FILE (the workflow turns that file into a
+    "Sync alert" issue). No-op locally, and a write error must not fail the run."""
     text = (f"### {heading}\n\n"
             f"`{table}` was not updated. The last good rows on Dune were left in place.\n\n"
             f"Reason: {reason}\n")
-    try:
-        with open(path, "a", encoding="utf-8") as f:
-            f.write(text)
-    except OSError as e:
-        log.warning("could not write GitHub step summary: %s", e)
+    for path in (os.environ.get("GITHUB_STEP_SUMMARY"), os.environ.get("ALERTS_FILE")):
+        if not path:
+            continue
+        try:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as e:
+            log.warning("could not write %s: %s", path, e)
 
 
 def fetch_network_snapshot():

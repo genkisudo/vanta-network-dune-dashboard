@@ -14,6 +14,7 @@ concurrency:
 permissions:
   contents: read
   actions: read     # guard job: list today's runs
+  issues: write     # "Sync alert" issue on a failed run or a skipped table
   id-token: write   # keyless Google Cloud login (Workload Identity Federation) for the history copy
 
 jobs:
@@ -45,12 +46,13 @@ jobs:
     timeout-minutes: 30
     env:
       RAW_RUN_ID: gh${{ github.run_id }}-${{ github.run_attempt }}   # raw folder / seed name: one per attempt
+      ALERTS_FILE: ${{ github.workspace }}/alerts.md   # skips / mismatches; the last step turns it into an issue
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install requests
+      - run: pip install -r requirements.txt
       - name: Tests (offline)
         run: python -m unittest -v test_sync_dune test_publish test_upload_marts
       - name: Restore state (burns cache, Dune upload hashes, sanity baseline)
@@ -73,7 +75,7 @@ jobs:
         if: always() && hashFiles('shadow_out/*.ndjson') != ''
         continue-on-error: true
         run: |
-          python -m venv .venv && .venv/bin/pip install -q -r dbt/requirements.txt requests
+          python -m venv .venv && .venv/bin/pip install -q -r dbt/requirements.txt -r requirements.txt
           dbt/scripts/shadow_bronze.sh
           BRONZE_PATH="$GITHUB_WORKSPACE/shadow_bronze" DBT_TARGET=prod dbt/dbt.sh build --select +path:models/marts \
             || echo "::warning::dbt build had errors; comparing the marts that were built"
@@ -136,3 +138,18 @@ jobs:
             history_out/
             shadow_out/
           if-no-files-found: ignore
+      - name: Alert (open or update the "Sync alert" issue)
+        # A failed step, a skipped table (validator, HL, eval sales, history), a sanity abort, a shadow mismatch or a
+        # dbt fallback. One open issue collects them as comments; GitHub mails you. Close it when handled.
+        if: always() && (failure() || hashFiles('alerts.md') != '')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          if [ "${{ job.status }}" = "failure" ]; then st="**failed**"; else st="succeeded with warnings"; fi
+          { echo "Daily sync $st: $url (${{ github.event_name }}, $(date -u +%FT%TZ))"; echo
+            if [ -f alerts.md ]; then cat alerts.md; else echo "No details: see the failed step in the run log."; fi
+          } > alert_body.md
+          n=$(gh issue list --state open --search 'in:title "Sync alert"' --json number --jq '.[0].number // empty')
+          if [ -n "$n" ]; then gh issue comment "$n" --body-file alert_body.md
+          else gh issue create --title "Sync alert" --body-file alert_body.md; fi

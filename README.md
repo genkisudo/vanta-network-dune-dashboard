@@ -159,8 +159,8 @@ flowchart LR
 ## Next steps (small changes, high impact)
 
 1. **Chart the daily history.** Done: `vanta_daily_history` gets one row per daily run since 2026-11-24 (also in Cloud Storage). Still open: put `dune/history.sql` on the dashboard ("traders / volume / reserve over time") once a few days of rows exist.
-2. **Make skipped data easier to notice.** A skipped validator table already exits 0 and writes a GitHub Actions job summary. Still open: failure email for the workflow, and "data as of" times on the dashboard from `synced_at` and `volume_window_end`, so stale numbers are obvious.
+2. **Make skipped data easier to notice.** Done 2026-11-28: a failed run or any skipped table, sanity abort or shadow mismatch opens or comments on a "Sync alert" GitHub issue (GitHub mails you). Still open: "data as of" times on the dashboard from `synced_at` and `volume_window_end`, so stale numbers are obvious.
 3. **Add a monthly payouts bar chart.** The headline counters (total paid, reserve, traders) are already on the dashboard (PR #10). A monthly bar chart from `vanta_payouts` is still open. It's a few `publish.py` calls with no new data.
-4. **Pin dependencies.** The dbt toolchain is pinned in `dbt/requirements.txt`. Still open: a pinned `requirements.txt` for the sync (`requests`) used by `sync.yml`.
+4. ~~**Pin dependencies.**~~ Done 2026-11-28: `requirements.txt` (sync + CI) and `dbt/requirements.txt` (dbt toolchain) are both pinned.
 5. ~~**Make the daily schedule reliable.**~~ Done 2026-11-28: Google Cloud Scheduler starts the workflow at 06:17 UTC (`workflow_dispatch`); GitHub's cron, which ran 9–12 h late, is only a backup and skips itself if a run already succeeded that day.
 6. **Finish the dbt move.** Gold marts for every Python-built table and a row-by-row shadow comparison in CI are done (2026-11-28; 14/14 tables identical on a live check). Still open: switch tables one by one after 7 matching daily runs ([plan](docs/dbt-duckdb-plan.md)). Prefect is no longer planned.

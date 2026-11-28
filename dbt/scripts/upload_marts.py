@@ -45,9 +45,11 @@ def read_shadow(path):
 
 def summary(text, level=logging.WARNING):
     log.log(level, "%s", text)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as f:
-            f.write(text + "\n\n")
+    alerts = os.environ.get("ALERTS_FILE") if level >= logging.WARNING else None
+    for path in (os.environ.get("GITHUB_STEP_SUMMARY"), alerts):
+        if path:
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(text + "\n\n")
 
 
 def upload(table, db, shadow_dir):
