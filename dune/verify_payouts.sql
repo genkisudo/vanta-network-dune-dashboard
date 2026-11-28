@@ -1,4 +1,4 @@
--- Payouts verified on-chain: Vanta's Base USDC ledger rows matched against Base USDC transfers
+-- Payouts in USDC on Base (verified on-chain): Vanta's Base USDC ledger rows matched against Base USDC transfers
 -- sent by the payout wallet in the same tx. One tx can pay several subaccounts, so both sides
 -- are summed per tx_hash. A tx counts as verified if on-chain USDC is within $10 of the ledger
 -- (covers rounding/fees). SN8 payouts on Bittensor aren't indexed by Dune, so they aren't checked here.

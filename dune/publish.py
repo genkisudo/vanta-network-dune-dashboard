@@ -72,7 +72,7 @@ QUERIES = [  # (key, query name, viz name, viz options)
         "seriesOptions": {  # black and white: black columns, grey line
             "paid_usd": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Paid per week", "color": "#111111"},
             "cumulative_usd": {"type": "line", "yAxis": 1, "zIndex": 1, "name": "Cumulative", "color": "#9E9E9E"}}}),
-    ("verify_payouts", "Vanta payouts verified on-chain", "Payouts verified on-chain", cols(
+    ("verify_payouts", "Vanta payouts in USDC on Base", "Payouts in USDC on Base", cols(
         ("verified_payouts", "Payouts verified on Base"), ("verified_usd", "Verified (USD)"),
         ("verified_pct", "Verified (%)"), ("checked_through", "Checked through (UTC)"),
         hidden=("base_payouts",))),
@@ -109,7 +109,7 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
     ("tile_total_paid_all", "kpis", "Total Payouts (incl. bank withdrawals)",
      counter("paid_all_rails_usd", "On-chain + bank, lifetime", "$")),
     ("tile_total_paid", "kpis", "Onchain Payouts (bank withdrawals excluded)",
-     counter("total_usd", "Verifiable on-chain, since Jun 2026", "$")),
+     counter("total_usd", "On Base and Bittensor, since Jun 2026", "$")),
     ("tile_reserve", "kpis", "On-chain reserve", counter("reserve_usd", "SN8 + USDC", "$")),
     ("tile_buyback_received", "buyback", "Lifetime assets received",
      counter("received_usd", "Lifetime assets received", "$")),
@@ -123,7 +123,7 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
      {**counter("leader_commission_pct", "Share of depositor profits"), "stringSuffix": "%"}),
     ("tile_eval_sales", "eval_sales", "Evaluation sales",
      counter("net_usd", "Sales of evaluations, net, self-reported", "$")),
-    ("tile_verified", "verify_payouts", "Payouts verified on-chain",
+    ("tile_verified", "verify_payouts", "Payouts in USDC on Base",
      counter("verified_usd", "Base USDC ledger payouts matched to on-chain transfers", "$")),
     ("tile_traders", "network", "Total traders", counter("total_traders", "Incl. eliminated")),
     ("tile_funded", "network", "Funded traders",
