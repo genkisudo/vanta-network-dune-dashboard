@@ -201,6 +201,31 @@ class Treasury(_Base):
         self.assertEqual(r["total_usd"], 9200.0)
 
 
+class HLVault(_Base):
+    BODY = {"name": "Vanta Net Exposure Vault", "leader": "0xabc", "leaderCommission": 0.1, "leaderFraction": 0.99,
+            "apr": -0.0005, "isClosed": False, "followers": [{}, {}, {}],
+            "portfolio": [["day", {"accountValueHistory": [[0, "1"], [1795867195987, "85259.1"]], "pnlHistory": [[1795867195987, "-17.25"]], "vlm": "0"}],
+                          ["week", {"accountValueHistory": [[1795867195987, "85259.1"]], "pnlHistory": [[1795867195987, "-43.3"]], "vlm": "16790.87"}],
+                          ["month", {"accountValueHistory": [[1795867195987, "85259.1"]], "pnlHistory": [[1795867195987, "-43.3"]], "vlm": "16790.87"}],
+                          ["allTime", {"accountValueHistory": [[1795867195987, "85259.1"]], "pnlHistory": [[1795867195987, "-43.3"]], "vlm": "16790.87"}]]}
+
+    def test_row(self):
+        r = mock.Mock(status_code=200, json=lambda: self.BODY)
+        with mock.patch.object(s.requests, "post", return_value=r):
+            row = s.fetch_hl_vault()[0]
+        self.assertEqual((row["account_value_usd"], row["pnl_all_time_usd"], row["pnl_24h_usd"]), (85259.1, -43.3, -17.25))
+        self.assertEqual((row["leader_commission"], row["followers"], row["is_closed"]), (0.1, 3, 0))
+        self.assertEqual(row["as_of"][:10], "2026-11-28")
+
+    def test_failure_skips(self):
+        with mock.patch.object(s.requests, "post", return_value=mock.Mock(status_code=400, text="bad")):
+            self.assertIsNone(s.fetch_hl_vault())
+
+    def test_empty_skips(self):
+        with mock.patch.object(s.requests, "post", return_value=mock.Mock(status_code=200, json=lambda: {"portfolio": []})):
+            self.assertIsNone(s.fetch_hl_vault())
+
+
 class Buyback(_Base):
     def test_directions(self):
         ev = lambda a, t, x: {"timestamp": "2026-10-01T00:00:00.000Z", "block_number": 1, "extrinsic_id": x, "action": a,
@@ -295,6 +320,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
+                mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)
         d.assert_not_called()
@@ -313,6 +339,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 0.0, "total_usd": 0.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
+                mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)
         d.assert_not_called()
@@ -331,6 +358,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
+                mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "dune") as d:
             self.assertEqual(s.main(), 1)
         d.assert_not_called()
@@ -349,6 +377,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
+                mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
             self.assertEqual(s.main(), 0)
         self.assertEqual(rep.call_count, 9)

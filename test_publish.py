@@ -41,13 +41,13 @@ class Publish(unittest.TestCase):
 
     def test_first_run_creates_everything_once(self):
         self.run_main()
-        self.assertEqual(len(self.calls), 23)
+        self.assertEqual(len(self.calls), 27)  # +4 since 2026-11-28: payouts_weekly + traders_daily, query + chart each
         self.assertEqual(self.calls[-2:], [("dashboard", "create"), ("dashboard", "update")])
         ids = json.load(open(self.tmp))
         self.assertEqual(set(ids), {"kpis", "network", "top_payouts", "last_payouts", "dashboard_id", "dashboard_url",
                                     "tile_total_paid", "tile_total_paid_all", "tile_reserve", "tile_traders", "buyback",
                                     "tile_buyback_received", "tile_buyback_deployed_usd", "tile_volume", "tile_funded",
-                                    "treasury", "tile_treasury"})
+                                    "treasury", "tile_treasury", "payouts_weekly", "traders_daily"})
 
     def test_tiles_are_counters_on_existing_queries(self):
         self.run_main()
@@ -62,6 +62,13 @@ class Publish(unittest.TestCase):
                                (str(ids["buyback"]["query_id"]), "received_usd"), 
                                (str(ids["buyback"]["query_id"]), "deployed_usd"),
                                (str(ids["treasury"]["query_id"]), "treasury_usd")})
+
+    def test_weekly_payouts_is_a_chart(self):
+        self.run_main()
+        created = {a[a.index("--name") + 1]: a[a.index("--type") + 1] for a in self.full if a[:2] == ("viz", "create")}
+        self.assertEqual(created["Payouts per week (USD)"], "chart")
+        self.assertEqual(created["Total traders per day"], "chart")
+        self.assertEqual(created["Payouts"], "table")
 
     def test_new_tile_on_existing_query_rollout(self):
         """The funded-traders rollout on the live ids: `network --viz --dashboard` = 6 Dune calls."""
@@ -103,7 +110,7 @@ class Publish(unittest.TestCase):
         self.run_main()
         self.calls.clear()
         self.run_main()
-        self.assertEqual(self.calls, [("query", "update")] * 6)
+        self.assertEqual(self.calls, [("query", "update")] * 8)
 
     def test_single_key_update(self):
         self.run_main()
@@ -132,7 +139,7 @@ class Publish(unittest.TestCase):
         viz = json.loads(args[args.index("--visualization-widgets") + 1])
         self.assertEqual(text[0]["text"], "# Vanta Network")
         self.assertEqual(viz[0]["position"]["row"], 8)
-        self.assertEqual(len(viz), 15)  # queries missing from the layout are appended below, never dropped
+        self.assertEqual(len(viz), 17)  # queries missing from the layout are appended below, never dropped
         self.assertTrue(all(w["position"]["row"] >= 16 for w in viz[1:]))
 
     def test_pull_dashboard_saves_live_layout(self):

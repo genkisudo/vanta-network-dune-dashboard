@@ -35,11 +35,12 @@ def cols(*names, hidden=()):
 PAYOUT_COLS = cols(("ts", "Paid (UTC)"), ("amount_usd", "USD"), ("network", "Network"), ("asset", "Asset"),
                    ("subaccount_id", "Subaccount"), ("explorer_url", "Transaction"), ("status", "Status"))
 QUERIES = [  # (key, query name, viz name, viz options)
-    ("kpis", "Vanta payouts KPIs + reserve", "Payout KPIs & reserve", cols(
+    ("kpis", "Payouts", "Payouts",  # no "KPI" wording on the dashboard
+     cols(
         ("payouts", "Payouts"), ("subaccounts_paid", "Subaccounts paid"), ("total_usd", "On-chain paid (USD)"),
         ("paid_all_rails_usd", "All payouts incl. bank (USD, lifetime)"), ("payouts_all_rails", "Payouts incl. bank"),
         ("avg_usd", "Average (USD)"), ("median_usd", "Median (USD)"), ("largest_usd", "Largest (USD)"),
-        ("last_30d_usd", "Last 30 days (USD)"), ("last_payout", "Last payout (UTC)"), ("reserve_usd", "Reserve (USD)"),
+        ("last_30d_usd", "Last 30 days (USD)"),  ("last_payout", "Last payout (UTC)"), ("reserve_usd", "Reserve (USD)"),
         ("reserve_sn8_alpha", "Reserve SN8 α"), ("reserve_usdc", "Reserve USDC"), ("reserve_as_of", "Reserve as of (UTC)"),
         hidden=("first_payout", "bank_payouts", "paying_since", "reserve_sn8_usd", "alpha_price_tao", "tao_usd"))),
     ("network", "Vanta network: traders + 30-day volume", "Network: traders & 30-day volume", cols(
@@ -58,7 +59,26 @@ QUERIES = [  # (key, query name, viz name, viz options)
         ("as_of", "As of (UTC)"))),
     ("top_payouts", "Vanta top 10 payouts", "Top 10 largest payouts", PAYOUT_COLS),
     ("last_payouts", "Vanta last 10 payouts", "Last 10 payouts", PAYOUT_COLS),
+    ("payouts_weekly", "Vanta weekly on-chain payouts", "Payouts per week (USD)", {  # chart, not table (see viz_type)
+        "globalSeriesType": "column", "sortX": True, "legend": {"enabled": True}, "series": {"stacking": None},
+        "xAxis": {"title": {"text": "Week"}},
+        "yAxis": [{"title": {"text": "Paid per week (USD)"}}, {"title": {"text": "Cumulative (USD)"}, "opposite": True}],
+        "columnMapping": {"week": "x", "paid_usd": "y", "cumulative_usd": "y"},
+        "seriesOptions": {  # black and white: black columns, grey line
+            "paid_usd": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Paid per week", "color": "#111111"},
+            "cumulative_usd": {"type": "line", "yAxis": 1, "zIndex": 1, "name": "Cumulative", "color": "#9E9E9E"}}}),
+    ("traders_daily", "Vanta total traders per day", "Total traders per day", {  # chart, from vanta_daily_history
+        "globalSeriesType": "column", "sortX": True, "legend": {"enabled": False}, "series": {"stacking": None},
+        "xAxis": {"title": {"text": "Day"}}, "yAxis": [{"title": {"text": "Total traders (incl. eliminated)"}}],
+        "columnMapping": {"day": "x", "total_traders": "y"},
+        "seriesOptions": {"total_traders": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Total traders",
+                                            "color": "#111111"}}}),
 ]
+
+
+def viz_type(opts):
+    """Chart options carry globalSeriesType; everything else in QUERIES is a table."""
+    return "chart" if "globalSeriesType" in opts else "table"
 
 
 
@@ -70,21 +90,21 @@ def counter(col, label, prefix=""):
 
 TILES = [  # (key in ids.json, query key it reads, viz name, counter options); reuse the queries above, no new SQL
     ("tile_total_paid_all", "kpis", "Total Payouts (incl. bank withdrawals)",
-     counter("paid_all_rails_usd", "On-chain + bank (Stripe), lifetime since Apr 2026 · Vanta's official total", "$")),
+     counter("paid_all_rails_usd", "On-chain + bank, lifetime", "$")),
     ("tile_total_paid", "kpis", "Onchain Payouts (bank withdrawals excluded)",
-     counter("total_usd", "USDC on Base + SN8 on Bittensor, since Jun 2026 · verifiable on-chain", "$")),
-    ("tile_reserve", "kpis", "On-chain reserve", counter("reserve_usd", "On-chain reserve (SN8 + USDC)", "$")),
+     counter("total_usd", "Verifiable on-chain, since Jun 2026", "$")),
+    ("tile_reserve", "kpis", "On-chain reserve", counter("reserve_usd", "SN8 + USDC", "$")),
     ("tile_buyback_received", "buyback", "Lifetime assets received",
-     counter("received_usd", "Lifetime assets received (alpha at settle price)", "$")),
+     counter("received_usd", "Lifetime assets received", "$")),
     ("tile_buyback_deployed_usd", "buyback", "Alpha deployed (USD)",
-     counter("deployed_usd", "Alpha deployed, USD at settlement", "$")),
+     counter("deployed_usd", "Alpha deployed", "$")),
     ("tile_treasury", "treasury", "Treasury reserve",
-     counter("treasury_usd", "Treasury reserve (wallet 5F6tnxzA…jw8y, TAO + alpha)", "$")),
-    ("tile_traders", "network", "Total traders", counter("total_traders", "Total traders (incl. eliminated)")),
+     counter("treasury_usd", "TAO + alpha", "$")),
+    ("tile_traders", "network", "Total traders", counter("total_traders", "Incl. eliminated")),
     ("tile_funded", "network", "Funded traders",
-     counter("funded_traders", "Ever funded: passed evaluation or bought Instant Funded (incl. eliminated)")),
+     counter("funded_traders", "Ever funded, incl. eliminated")),
     ("tile_volume", "network", "30-day trading volume",
-     dict(counter("volume_30d_usd_bn", "30-day trading volume (USD notional, ~24 h delay)", "$"), stringDecimal=2,
+     dict(counter("volume_30d_usd_bn", "USD notional, ~24 h delay", "$"), stringDecimal=2,
           stringSuffix="B")),
 ]
 
@@ -177,7 +197,7 @@ def main():
             sql = open(os.path.join(HERE, key + ".sql")).read()
             q = ids.setdefault(key, {})
             if q.get("query_id"):
-                dune("query", "update", str(q["query_id"]), "--sql", sql, dry=dry)
+                dune("query", "update", str(q["query_id"]), "--name", name, "--sql", sql, dry=dry)  # keeps the title in sync
                 print(f"updated query {key} #{q['query_id']}")
             else:
                 q["query_id"] = get_id(dune("query", "create", "--name", name, "--sql", sql, dry=dry), "query_id", "id")
@@ -188,7 +208,7 @@ def main():
                 print(f"updated viz {key} #{q['viz_id']}")
             elif not q.get("viz_id"):
                 q["viz_id"] = get_id(dune("viz", "create", "--query-id", str(q["query_id"]), "--name", viz_name,
-                                          "--type", "table", "--options", json.dumps(opts), dry=dry),
+                                          "--type", viz_type(opts), "--options", json.dumps(opts), dry=dry),
                                      "visualization_id", "id")
                 save()
                 print(f"created viz {key} #{q['viz_id']}")
