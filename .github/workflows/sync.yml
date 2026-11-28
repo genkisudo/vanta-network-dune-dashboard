@@ -52,7 +52,7 @@ jobs:
           python-version: "3.12"
       - run: pip install requests
       - name: Tests (offline)
-        run: python -m unittest -v test_sync_dune test_publish
+        run: python -m unittest -v test_sync_dune test_publish test_upload_marts
       - name: Restore state (burns cache, Dune upload hashes, sanity baseline)
         uses: actions/cache/restore@v4
         with:
@@ -65,7 +65,29 @@ jobs:
           DUNE_API_KEY: ${{ secrets.DUNE_API_KEY }}
           VALIDATOR_API_KEY: ${{ secrets.VALIDATOR_API_KEY }}
           HISTORY_APPEND: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}   # only main appends a daily history row
+          DBT_TABLES: ${{ vars.DBT_TABLES }}   # tables uploaded from dbt below instead (repo variable; empty = none)
         run: python sync_dune.py
+      - name: dbt shadow comparison (warn only; local files, no Dune or API calls)
+        # Builds the gold marts from this run's raw files and compares them row by row with what the sync sent
+        # (shadow_out/). Exit criterion for the switch-over: 7 consecutive daily runs with 14/14 matches.
+        if: always() && hashFiles('shadow_out/*.ndjson') != ''
+        continue-on-error: true
+        run: |
+          python -m venv .venv && .venv/bin/pip install -q -r dbt/requirements.txt requests
+          dbt/scripts/shadow_bronze.sh
+          BRONZE_PATH="$GITHUB_WORKSPACE/shadow_bronze" DBT_TARGET=prod dbt/dbt.sh build --select +path:models/marts \
+            || echo "::warning::dbt build had errors; comparing the marts that were built"
+          .venv/bin/python dbt/scripts/shadow_compare.py --db dbt/prod.duckdb --shadow shadow_out
+      - name: Upload dbt-sourced tables (DBT_TABLES)
+        # Step 6 of docs/dbt-duckdb-plan.md. Only tables the sync published this run (shadow file present); a broken
+        # or empty mart falls back to the Python rows. Not continue-on-error: a failed upload must show.
+        if: always() && vars.DBT_TABLES != '' && hashFiles('shadow_out/*.ndjson') != ''
+        env:
+          DUNE_API_KEY: ${{ secrets.DUNE_API_KEY }}
+          DBT_TABLES: ${{ vars.DBT_TABLES }}
+        run: |
+          py=.venv/bin/python; [ -x "$py" ] || py=python   # without the venv, upload_marts falls back to Python rows
+          $py dbt/scripts/upload_marts.py --db dbt/prod.duckdb --shadow shadow_out
       - name: Save state
         # always, also after a failed sync: state/dune_tables.json must match what is on Dune now (a table cleared
         # by a failed run is dropped from it, so the next run re-uploads it instead of skipping it as unchanged).
@@ -75,17 +97,6 @@ jobs:
         with:
           path: state/
           key: sn8-burns-${{ github.run_id }}-${{ github.run_attempt }}   # caches are immutable: a new one every run
-      - name: dbt shadow comparison (warn only; local files, no Dune or API calls)
-        # Builds the gold marts from this run's raw files and compares them row by row with what the sync sent
-        # (shadow_out/). Exit criterion for the switch-over: 7 consecutive daily runs with 14/14 matches.
-        if: always() && hashFiles('shadow_out/*.ndjson') != ''
-        continue-on-error: true
-        run: |
-          python -m venv .venv && .venv/bin/pip install -q -r dbt/requirements.txt
-          dbt/scripts/shadow_bronze.sh
-          BRONZE_PATH="$GITHUB_WORKSPACE/shadow_bronze" DBT_TARGET=prod dbt/dbt.sh build --select +path:models/marts \
-            || echo "::warning::dbt build had errors; comparing the marts that were built"
-          .venv/bin/python dbt/scripts/shadow_compare.py --db dbt/prod.duckdb --shadow shadow_out
       - name: Google Cloud login (keyless)
         if: always() && github.ref == 'refs/heads/main' && (hashFiles('history_out/*.json') != '' || hashFiles('raw_out/**') != '' || hashFiles('state/sn8_burns.json') != '')
         uses: google-github-actions/auth@v2

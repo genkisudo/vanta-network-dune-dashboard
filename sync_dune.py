@@ -215,7 +215,7 @@ def dune(method, path, **kw):
 
 DUNE_STATE = os.path.join(HERE, "state", "dune_tables.json")  # {table: sha256 of the last upload}; restored with state/
 SHADOW_OUT = os.path.join(HERE, "shadow_out")  # NDJSON of every table this run would upload (dbt shadow comparison)
-_dune_state = {"tables": None, "force": False, "dry": False}  # main() sets force (--full) and dry (--no-dune)
+_dune_state = {"tables": None, "force": False, "dry": False, "dbt": set()}  # main(): --full, --no-dune, DBT_TABLES
 
 
 def load_dune_state():
@@ -810,16 +810,55 @@ EVAL_TOTALS_SCHEMA = [col("net_usd", D, False), col("card_net_usd", D), col("cry
                       col("last_30d_usd", D), col("since", T), col("as_of", T), col("synced_at", T, False)]
 
 
+_EVAL_SRC = f"Self-reported by Vanta, from {TRANSPARENCY_URL}"
+# Every fully-replaced Dune table: name -> (description, schema). Shared with dbt/scripts/upload_marts.py.
+TABLES = {
+    "taostats_sn8_snapshot": ("SN8 Vanta latest pool + 24h market (Taostats). TAO units.", SNAP_SCHEMA),
+    "taostats_sn8_pool_history": ("SN8 Vanta daily alpha pool snapshots (Taostats). TAO/alpha units.", POOL_SCHEMA),
+    "taostats_sn8_alpha_burns": ("SN8 Vanta burn_alpha calls (Taostats /v1/subnets/burns). alpha units.", BURN_SCHEMA),
+    "vanta_payouts": (f"Vanta Trading official on-chain trader payouts in USD since {PAYOUTS_SINCE} (USDC on Base + SN8 on Bittensor), from {PAYOUTS_CSV_URL}.", VPAYOUT_SCHEMA),
+    "vanta_payout_totals": (f"Vanta Trading official lifetime payout totals, all rails: on-chain crypto + bank (Stripe, not chain-verifiable), from {VERIFY_URL}.", TOTALS_SCHEMA),
+    "vanta_reserve_outflows": (f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events). Treasury movements, not trader payouts.", PAYOUT_SCHEMA),
+    "vanta_buyback_events": (f"SN8 stake events of the Vanta buyback wallet {BUYBACK} (Taostats stake-events): buys, transfers in/out. usd_value at settlement.", BUYBACK_SCHEMA),
+    "vanta_reserve_snapshot": ("Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA),
+    "treasury_reserve": (f"Total balance of Vanta wallet {TREASURY} in TAO and USD (Taostats): free TAO + alpha on all subnets.", TREASURY_SCHEMA),
+    "vanta_network_snapshot": ("Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA),
+    "hl_vault_snapshot": (f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA),
+    "vanta_eval_sales_daily": (f"Vanta evaluation sales per day (USD, card + crypto, count). {_EVAL_SRC}.", EVAL_DAILY_SCHEMA),
+    "vanta_eval_sales_by_size": (f"Vanta evaluation sales by account size, lifetime (size_usd NULL = no size given by Vanta). {_EVAL_SRC}.", EVAL_SIZE_SCHEMA),
+    "vanta_eval_sales_totals": (f"Vanta evaluation sales lifetime totals (net USD). {_EVAL_SRC}.", EVAL_TOTALS_SCHEMA),
+}
+
+
+def dbt_tables():
+    """Tables uploaded from their dbt mart by dbt/scripts/upload_marts.py instead of by this script (env DBT_TABLES,
+    comma-separated; repo variable in CI). Empty = every table from Python, as before. Unknown names raise."""
+    names = {t.strip() for t in os.environ.get("DBT_TABLES", "").split(",") if t.strip()}
+    if bad := names - set(TABLES):
+        raise ValueError(f"DBT_TABLES: unknown table(s) {sorted(bad)}; valid: {sorted(TABLES)}")
+    return names
+
+
+def publish(name, rows):
+    """Upload `name` from Python rows, or, if it's in DBT_TABLES, only write its shadow file: upload_marts.py then
+    uploads the dbt mart. The shadow file is also the signal that this run's checks passed for the table."""
+    if name in _dune_state.get("dbt", ()):
+        write_shadow(name, "\n".join(json.dumps(r) for r in rows).encode())
+        log.info("dune %s: in DBT_TABLES, left to upload_marts.py (%d Python rows in shadow_out/)", name, len(rows))
+        return f"dune.{NS}.{name}"
+    return replace_table(name, *TABLES[name], rows)
+
+
 def optional_upload(label, tables):
     """Upload optional tables (HL vault, eval sales). An empty table is skipped (kept as is), and a Dune error is
     logged and noted in the job summary instead of failing the run, so the core tables and history are unaffected."""
     names = []
-    for name, description, schema, rows in tables:
+    for name, rows in tables:
         if not rows:
             log.warning("%s: %s has no rows, left untouched", label, name)
             continue
         try:
-            names.append(replace_table(name, description, schema, rows))
+            names.append(publish(name, rows))
         except Exception as e:
             log.warning("%s: upload of %s failed: %s", label, name, e)
             write_step_summary(str(e), heading=f"{label} upload failed", table=name)
@@ -852,7 +891,11 @@ def main():
         return 0
     t0 = time.time()
     full = "--full" in sys.argv
-    _dune_state.update(force=full, dry=dry)  # --full also re-uploads tables that look unchanged
+    try:
+        _dune_state.update(force=full, dry=dry, dbt=dbt_tables())  # --full also re-uploads tables that look unchanged
+    except ValueError as e:
+        log.error("%s", e)
+        return 2
     _raw["run"] = raw_run_name()
     _raw["dir"] = os.path.join(RAW_OUT, _raw["run"])
     log.info("=== SN8 sync start (namespace=%s private=%s full=%s dry=%s)", NS, PRIVATE, full, dry)
@@ -893,34 +936,24 @@ def main():
                                    heading="Sync aborted: sanity check failed", table="all tables")
                 raise RuntimeError(f"sanity check failed, refusing to clear Dune tables: {msg}")
             log.warning("sanity: SANITY_OVERRIDE=1, continuing despite: %s", msg)
-        names = [
-            replace_table("taostats_sn8_snapshot", "SN8 Vanta latest pool + 24h market (Taostats). TAO units.", SNAP_SCHEMA, snap),
-            replace_table("taostats_sn8_pool_history", "SN8 Vanta daily alpha pool snapshots (Taostats). TAO/alpha units.", POOL_SCHEMA, hist),
-            replace_table("taostats_sn8_alpha_burns", "SN8 Vanta burn_alpha calls (Taostats /v1/subnets/burns). alpha units.", BURN_SCHEMA, burns),
-            replace_table("vanta_payouts", f"Vanta Trading official on-chain trader payouts in USD since {PAYOUTS_SINCE} (USDC on Base + SN8 on Bittensor), from {PAYOUTS_CSV_URL}.", VPAYOUT_SCHEMA, payouts),
-            replace_table("vanta_payout_totals", f"Vanta Trading official lifetime payout totals, all rails: on-chain crypto + bank (Stripe, not chain-verifiable), from {VERIFY_URL}.", TOTALS_SCHEMA, totals),
-            replace_table("vanta_reserve_outflows", f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events). Treasury movements, not trader payouts.", PAYOUT_SCHEMA, outflows),
-            replace_table("vanta_buyback_events", f"SN8 stake events of the Vanta buyback wallet {BUYBACK} (Taostats stake-events): buys, transfers in/out. usd_value at settlement.", BUYBACK_SCHEMA, buyback),
-            replace_table("vanta_reserve_snapshot", "Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA, reserve),
-            replace_table("treasury_reserve", f"Total balance of Vanta wallet {TREASURY} in TAO and USD (Taostats): free TAO + alpha on all subnets.", TREASURY_SCHEMA, treasury),
-        ]
+        names = [publish(n, rows) for n, rows in (
+            ("taostats_sn8_snapshot", snap), ("taostats_sn8_pool_history", hist), ("taostats_sn8_alpha_burns", burns),
+            ("vanta_payouts", payouts), ("vanta_payout_totals", totals), ("vanta_reserve_outflows", outflows),
+            ("vanta_buyback_events", buyback), ("vanta_reserve_snapshot", reserve), ("treasury_reserve", treasury))]
         if network:
             log.info("fetched: network %s", network[0])
-            names.append(replace_table("vanta_network_snapshot", "Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA, network))
+            names.append(publish("vanta_network_snapshot", network))
         if not dry:
             append_history(history_row(snap, payouts, totals, reserve, treasury, network))  # before the optional uploads
         if hl_vault:
             log.info("fetched: hl vault %s", hl_vault[0])
-            names += optional_upload("Hyperliquid vault", [("hl_vault_snapshot", f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA, hl_vault)])
+            names += optional_upload("Hyperliquid vault", [("hl_vault_snapshot", hl_vault)])
         if eval_sales:
             daily, by_size, etotals = eval_sales
             log.info("fetched: eval sales %d days, %s", len(daily), etotals[0])
-            src = f"Self-reported by Vanta, from {TRANSPARENCY_URL}"
-            names += optional_upload("Evaluation sales", [
-                ("vanta_eval_sales_daily", f"Vanta evaluation sales per day (USD, card + crypto, count). {src}.", EVAL_DAILY_SCHEMA, daily),
-                ("vanta_eval_sales_by_size", f"Vanta evaluation sales by account size, lifetime (size_usd NULL = no size given by Vanta). {src}.", EVAL_SIZE_SCHEMA, by_size),
-                ("vanta_eval_sales_totals", f"Vanta evaluation sales lifetime totals (net USD). {src}.", EVAL_TOTALS_SCHEMA, etotals),
-            ])
+            names += optional_upload("Evaluation sales", [("vanta_eval_sales_daily", daily),
+                                                          ("vanta_eval_sales_by_size", by_size),
+                                                          ("vanta_eval_sales_totals", etotals)])
         if not dry:
             save_baseline(last, cur)  # only after a successful run, so an aborted run never moves the baseline
     except Exception as e:

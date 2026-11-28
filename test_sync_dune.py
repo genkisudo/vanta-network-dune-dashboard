@@ -30,7 +30,7 @@ class _Base(unittest.TestCase):
         self.addCleanup(s._raw.update, {"dir": None, "n": 0, "run": None})  # raw saving off again after every test
         self.addCleanup(lambda: os.path.exists(s.BASELINE) and os.remove(s.BASELINE))  # no baseline leaks between tests
         self.addCleanup(lambda: os.path.exists(s.DUNE_STATE) and os.remove(s.DUNE_STATE))
-        self.addCleanup(s._dune_state.update, {"tables": None, "force": False, "dry": False})
+        self.addCleanup(s._dune_state.update, {"tables": None, "force": False, "dry": False, "dbt": set()})
 
 R = s.RESERVE
 TRADER = "5TraderTraderTraderTraderTraderTraderTraderTrad"
@@ -670,14 +670,14 @@ class OptionalUpload(_Base):
     def test_skips_empty_and_survives_upload_error(self):
         calls = []
 
-        def fake(name, desc, schema, rows):
+        def fake(name, rows):
             calls.append(name)
             if name == "bad":
                 raise RuntimeError("HTTP 429")
             return "dune.ns." + name
 
-        with mock.patch.object(s, "replace_table", side_effect=fake), mock.patch.object(s, "write_step_summary") as w:
-            out = s.optional_upload("X", [("empty", "", [], []), ("bad", "", [], [{"a": 1}]), ("ok", "", [], [{"a": 1}])])
+        with mock.patch.object(s, "publish", side_effect=fake), mock.patch.object(s, "write_step_summary") as w:
+            out = s.optional_upload("X", [("empty", []), ("bad", [{"a": 1}]), ("ok", [{"a": 1}])])
         self.assertEqual(calls, ["bad", "ok"])  # empty table never cleared
         self.assertEqual(out, ["dune.ns.ok"])
         w.assert_called_once()
@@ -961,3 +961,35 @@ class ParallelRaw(_Base):
         [t.join() for t in ts_]
         nums = sorted(int(f[:3]) for f in os.listdir(s._raw["dir"]))
         self.assertEqual(nums, list(range(1, 101)))
+
+
+class DbtTables(_Base):
+    """DBT_TABLES: the sync writes the shadow file but leaves the upload to dbt/scripts/upload_marts.py."""
+    def test_parse(self):
+        with mock.patch.dict(s.os.environ, {"DBT_TABLES": " treasury_reserve, vanta_payouts ,"}):
+            self.assertEqual(s.dbt_tables(), {"treasury_reserve", "vanta_payouts"})
+        with mock.patch.dict(s.os.environ, {"DBT_TABLES": ""}):
+            self.assertEqual(s.dbt_tables(), set())
+        with mock.patch.dict(s.os.environ, {"DBT_TABLES": "treasury, vanta_payouts"}), self.assertRaises(ValueError):
+            s.dbt_tables()
+
+    def test_every_uploaded_table_has_a_spec(self):
+        self.assertEqual(len(s.TABLES), 14)
+        for name, (desc, schema) in s.TABLES.items():
+            self.assertTrue(desc and schema, name)
+
+    def test_dbt_table_writes_shadow_but_no_upload(self):
+        s._dune_state["dbt"] = {"treasury_reserve"}
+        with mock.patch.object(s, "replace_table", return_value="x") as rep:
+            s.publish("treasury_reserve", [{"total_tao": 1.0}])
+            s.publish("vanta_payouts", [{"amount_usd": 1.0}])
+        self.assertEqual([c.args[0] for c in rep.call_args_list], ["vanta_payouts"])
+        with open(os.path.join(s.SHADOW_OUT, "treasury_reserve.ndjson")) as f:
+            self.assertEqual(json.loads(f.read()), {"total_tao": 1.0})
+
+    def test_unknown_name_exits_2_before_any_fetch(self):
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k", "DBT_TABLES": "nope"}), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "fetch_snapshot") as f:
+            self.assertEqual(s.main(), 2)
+        f.assert_not_called()

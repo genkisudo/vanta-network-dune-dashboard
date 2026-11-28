@@ -128,7 +128,7 @@ CI job after the sync: build dbt, then compare each mart with the rows the scrip
 (written locally as NDJSON, no Dune read). Check row counts, sums of USD/alpha, max ts. Differences warn in the job
 summary; they never fail the sync. Exit criterion: 7 consecutive daily runs with exact matches.
 
-### 6. Switch over, one table at a time
+### 6. Switch over, one table at a time — mechanism built 2026-11-28 (repo variable `DBT_TABLES`, `dbt/scripts/upload_marts.py`), not enabled yet
 Upload a table from its mart with the existing `replace_table()` (same calls, same credits). Start with a low-risk
 1-row table (`treasury_reserve`), end with `vanta_payouts`. Revert = point that table back at the Python fetcher.
 Then thin out `dune/kpis.sql` to read the `kpis_payouts` mart plus the Base USDC part: `publish.py kpis` (1 call) +
