@@ -14,7 +14,8 @@ Keys can go in `.env` next to the script (`KEY=value` lines; loaded automaticall
 export TAOSTATS_API_KEY=...   # Taostats API key (sent as the Authorization header)
 export DUNE_API_KEY=...       # Dune API key (sent as X-DUNE-API-KEY)
 python3 sync_dune.py          # incremental burns + full refresh of other tables
-python3 sync_dune.py --full   # ignore the local burns cache and backfill everything
+python3 sync_dune.py --full   # ignore the local burns cache and backfill everything; also re-upload unchanged tables
+python3 sync_dune.py --no-dune  # fetch + checks + shadow_out/ only: 0 Dune calls, no history row, no baseline update
 ```
 Optional env: `DUNE_NAMESPACE` (default `blockchain_explorators`), `DUNE_PRIVATE` (default `0`). Both are read after `.env` is loaded, so `.env` overrides the shell.
 Dependency: `requests` (Python 3).
@@ -100,6 +101,8 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - Timestamps are normalised to `YYYY-MM-DDTHH:MM:SSZ` (UTC).
 
 ## Design details / gotchas
+- **Two fetch threads (2026-11-28):** the Taostats fetchers run serially in the main thread (rate limit), while `fetch_other_apis()` (payouts CSV, verify.json, transparency, Hyperliquid, validator) runs in a second thread at the same time. `raw_save()` numbers files under a lock, so NNN stays unique and Taostats calls keep their order (dbt pairs each account call with the next price call). Measured locally: 182 s vs 193 s before, because the 15 Taostats calls × 13 s are the floor.
+- **Fewer Dune calls (2026-11-28):** `state/dune_tables.json` keeps a sha256 of each table's last successful upload (namespace, description, schema, NDJSON). A table whose rows are byte-identical is skipped (0 calls); a table known to exist skips the create call (clear + insert = 2 calls instead of 3; a 404 on clear recreates it). The hash is dropped as soon as a table is cleared, so a failed insert never leaves a table marked unchanged, and the workflow saves `state/` even after a failed run (`actions/cache/save` with `if: always()`). `--full` (or deleting the file) forces every upload. **If a table is cleared by hand on dune.com, delete `state/dune_tables.json` (or run `--full`)**, or an unchanged table won't be re-sent. Snapshot tables carry `synced_at`, so they always upload; the saving is on ledgers on quiet days and the create calls (~17 fewer calls per run, fewer 429 back-offs).
 - **Rate limit:** Taostats allows ~5 calls/min. The client keeps ≥13 s between calls, backs off 60 s on HTTP 429 (up to 4 retries) and retries 5xx twice after 30 s. A local incremental run takes ~3 min (12 Taostats calls); don't parallelise calls.
 - **Pagination:** `limit=200`, follows `pagination.next_page`, capped at 100 pages.
 - **Burns are incremental:** cached in `state/sn8_burns.json` keyed by `block|extrinsic_id|hotkey|coldkey|amount`. Each run re-fetches from (max cached block − 600 blocks, ~2 h) to catch late indexing; the cache is written atomically (`.tmp` + `os.replace`).
@@ -122,6 +125,8 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `.env` — API keys: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, and `VALIDATOR_API_KEY` for the validator data step (never commit or print).
 - `sync.log` — run log (appends each run).
 - `state/sn8_burns.json` — local burns cache (delete or use `--full` to rebuild).
+- `state/dune_tables.json` — hash of each table's last Dune upload (change detection; delete it to force full uploads).
+- `shadow_out/` — this run's NDJSON per table, as sent to Dune (git-ignored; in the CI log artifact). `dbt/scripts/shadow_bronze.sh` + `shadow_compare.py` compare it with the dbt marts.
 - `state/last_good.json` — sanity-check baseline (headline numbers of the last successful run; safe to delete, the next good run rewrites it).
 - `openapi.json`, `llms.txt` — Taostats API reference captured during development.
 - `taostats.md` — Taostats "Docs for AI agents" guide (`.md` page twins, `llms.txt`, MCP at `https://mcp.taostats.io/`, key hygiene).
@@ -159,23 +164,14 @@ The MVP is live. `fetch_network_snapshot()` writes `vanta_network_snapshot` (tot
 
 **Rules.** Publish **aggregates only**: no per-trader positions or P&L, per Vanta's terms (`dune_plan.md`). Account-level status rows are okay only if they hold no positions. **If the validator API fails, returns nothing usable, or is stale, skip only the validator tables** (decided 2026-11-21). Log a warning, append a GitHub Actions job summary when `GITHUB_STEP_SUMMARY` is set, leave those Dune tables untouched (keep the last good data, never clear them), and keep updating payouts, reserve and the SN8 tables as normal. The run exits 0. An empty pool history, burns list, payout ledger, outflow list, or a zero reserve alpha balance still aborts before any Dune clear, as before.
 
-## Planned: dbt + Prefect (dbt in progress, Prefect not started)
-The project is moving to **dbt** (modelling) and **Prefect** (orchestration). **Status 2026-11-24:** raw landing to GCS is live, and the dbt Core + DuckDB project in `dbt/` has bronze sources and silver models (steps 1–3 of `docs/dbt-duckdb-plan.md`, which is the detailed, current plan). **Resume here:** step 4, rest of the gold models (payouts, totals, reserve, treasury, outflows, buyback and `kpis_payouts` are done and match production; SN8 + network marts remain). Prefect isn't set up yet. The section below is the original target shape.
+## dbt (in progress; Prefect dropped 2026-11-28)
+The metric logic is moving into **dbt** (Core 1.12 + DuckDB, `dbt/`), so each metric lives in one place instead of Python + Dune SQL. Detailed plan and idempotency rules: `docs/dbt-duckdb-plan.md`.
 
-**Why.** Today one script does extract, transform and load, and Dune SQL holds the metric logic (`dune/*.sql`). That's fine for 7 tables, but metric definitions (pass rate, 30-day volume, reserve) are spread between Python and SQL, there are no data tests, and scheduling/retries live in a GitHub Actions cron plus hand-written retry loops.
+**Status 2026-11-28:** raw landing to GCS (step 1), bronze sources + silver (2–3) and **all gold marts for the Python-built Dune tables** (step 4) are done: `vanta_payouts`, `vanta_payout_totals`, `vanta_reserve_snapshot`, `treasury_reserve`, `vanta_reserve_outflows`, `vanta_buyback_events`, `kpis_payouts`, plus (2026-11-28) `taostats_sn8_snapshot`, `taostats_sn8_pool_history`, `taostats_sn8_alpha_burns`, `vanta_network_snapshot` (0 rows when Python would skip it). HL vault and eval sales have no staging models yet. **Step 5, shadow comparison, runs in CI:** after the sync, the workflow lays out this run's `raw_out/` + burns cache as bronze (`dbt/scripts/shadow_bronze.sh`), builds the marts (`dbt/dbt.sh build --select +path:models/marts`, target prod) and compares them row by row with `shadow_out/<table>.ndjson`, the exact bytes `replace_table()` sent (`dbt/scripts/shadow_compare.py`; numbers to 9 significant digits, `synced_at` ignored). The report goes to the job summary; warn only, never fails the run, never calls Dune. First check (local `--no-dune` run, 2026-11-28): **10/10 tables identical** (353 payouts, 4,612 burns, 651 pool-history rows, 428 outflows, 177 buyback events…). **Resume here:** wait for 7 consecutive daily CI runs with 10/10, then step 6 (upload one table at a time from its mart, starting with `treasury_reserve`).
 
-**Target split.**
-| Layer | Tool | What moves there |
-|---|---|---|
-| Extract + load raw | Python tasks in **Prefect** flows | `fetch_*` functions become `@task`s with Prefect retries (replacing the hand-written 429/5xx loops) and the "skip only the validator tables" rule as a separate subflow that may fail without failing the run |
-| Raw storage | **DuckDB** first (decided 2026-11-21; `dbt-duckdb`), persisted between runs via Actions cache or object storage. Move to BigQuery only if several consumers need SQL access or the history grows large | Untouched API responses with `ingested_at`, which also gives history (daily trader counts, volume over time) instead of 1-row snapshots |
-| Transform + test | **dbt** | `stg_*` models (one per source: taostats, verify.json, validator) → `fct_payouts`, `fct_network_daily`, `kpis`. dbt tests: `not_null`, `unique` on tx_hash+subaccount, freshness on `synced_at`, row-count and accepted-range checks (replace the in-script empty-data check) |
-| Publish | Prefect task | Upload the final dbt models to Dune (same `replace_table` upload API), then optionally `publish.py` |
-| Schedule + alerts | **Prefect** deployment | Daily schedule, retries, run history, failure notifications; GitHub Actions keeps only the offline tests |
+**Why no Prefect (decided 2026-11-28):** the things it would add are covered with nothing new to run or pay for: on-time scheduling by Cloud Scheduler + GitHub Actions (guarded backup cron), retries by the existing 429/5xx loops, failure visibility by the job summary and GitHub's failure mails, data tests by dbt + `sanity_check()`. Revisit only if the pipeline grows to several independent flows.
 
 **Constraints to keep.** Dune stays the public dashboard (it doesn't index Bittensor, so we still upload). Free-plan limits stay: Taostats ~5 calls/min, Dune about 10 CLI calls a session, private uploads 402. Publish aggregates only from the validator API. dbt can't run *on* Dune uploads (no dbt adapter for Dune's upload API), so dbt runs on our own store and Dune gets the finished tables.
-
-**Order of work (when started).** 1) Wrap the current fetchers as Prefect tasks without changing behaviour. 2) Land raw JSON + a DuckDB file (single writer, so one run at a time, which the workflow's `concurrency` already enforces). 3) Port the Python transforms to dbt staging models with tests. 4) Move `dune/*.sql` metric logic into dbt marts, keeping the Dune queries as thin `SELECT`s. 5) Replace the GitHub cron with a Prefect deployment.
 
 ## Ideas / not done
 - CI: `.github/workflows/ci.yml` (added 2026-11-28) runs on every PR and push to `main`: `ruff check .` (errors only, rules in `ruff.toml`), the offline tests and `publish.py --dry-run --viz --dashboard` (0 Dune calls). No secrets, no API calls. Not a required check (branch protection needs GitHub Pro on a private repo).

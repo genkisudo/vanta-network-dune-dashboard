@@ -112,3 +112,84 @@ models:
       - row_count_between: {arguments: {min: 1, max: 1}}
     columns:
       - {name: payouts, data_tests: [positive]}
+
+  - name: taostats_sn8_snapshot
+    description: Latest SN8 pool state + 24h market aggregates, 1 row (mirrors fetch_snapshot).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1, max: 1}}
+    columns:
+      - {name: ts, data_type: timestamp, data_tests: [not_null]}
+      - {name: block_number, data_type: bigint, data_tests: [not_null]}
+      - {name: netuid, data_type: integer}
+      - {name: name, data_type: varchar}
+      - {name: alpha_price_tao, data_type: double, data_tests: [not_null, positive]}
+      - {name: market_cap_tao, data_type: double}
+      - {name: liquidity_tao, data_type: double}
+      - {name: tao_in_pool, data_type: double}
+      - {name: alpha_in_pool, data_type: double}
+      - {name: alpha_staked, data_type: double}
+      - {name: total_alpha, data_type: double}
+      - {name: root_prop, data_type: double}
+      - {name: tao_volume_24h, data_type: double}
+      - {name: tao_buy_volume_24h, data_type: double}
+      - {name: tao_sell_volume_24h, data_type: double}
+      - {name: alpha_volume_24h, data_type: double}
+      - {name: buys_24h, data_type: bigint}
+      - {name: sells_24h, data_type: bigint}
+      - {name: buyers_24h, data_type: bigint}
+      - {name: sellers_24h, data_type: bigint}
+      - {name: high_24h_tao, data_type: double}
+      - {name: low_24h_tao, data_type: double}
+      - {name: price_chg_1h_pct, data_type: double}
+      - {name: price_chg_1d_pct, data_type: double}
+      - {name: price_chg_1w_pct, data_type: double}
+      - {name: price_chg_1m_pct, data_type: double}
+      - {name: synced_at, data_type: timestamp}
+
+  - name: taostats_sn8_pool_history
+    description: Daily SN8 pool snapshots of the newest complete run (mirrors fetch_pool_history).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1}}
+    columns:
+      - {name: ts, data_type: timestamp, data_tests: [not_null]}
+      - {name: block_number, data_type: bigint, data_tests: [not_null, unique]}
+      - {name: alpha_price_tao, data_type: double}
+      - {name: market_cap_tao, data_type: double}
+      - {name: liquidity_tao, data_type: double}
+      - {name: tao_in_pool, data_type: double}
+      - {name: alpha_in_pool, data_type: double}
+      - {name: alpha_staked, data_type: double}
+      - {name: total_alpha, data_type: double}
+      - {name: root_prop, data_type: double}
+
+  - name: taostats_sn8_alpha_burns
+    description: Every SN8 burn_alpha call, newest burns seed + raw pages (mirrors fetch_burns).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1}}
+    columns:
+      - {name: ts, data_type: timestamp, data_tests: [not_null]}
+      - {name: block_number, data_type: bigint, data_tests: [not_null]}
+      - {name: extrinsic_id, data_type: varchar}
+      - {name: hotkey, data_type: varchar, data_tests: [not_null]}
+      - {name: coldkey, data_type: varchar, data_tests: [not_null]}
+      - {name: alpha_burned, data_type: double, data_tests: [not_null]}
+      - {name: tao_value, data_type: double}
+
+  - name: vanta_network_snapshot
+    description: >
+      Validator aggregates (total/funded traders, 30-day volume), 1 row, or 0 rows when Python would skip the table
+      (validator step failed, empty or stale data). Mirrors fetch_network_snapshot.
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 0, max: 1}}
+    columns:
+      - {name: total_traders, data_type: bigint, data_tests: [positive]}
+      - {name: funded_traders, data_type: bigint, data_tests: [positive]}
+      - {name: volume_30d_usd, data_type: double, data_tests: [positive]}
+      - {name: volume_window_start, data_type: timestamp}
+      - {name: volume_window_end, data_type: timestamp}
+      - {name: data_lag_hours, data_type: double}
+      - {name: synced_at, data_type: timestamp}
