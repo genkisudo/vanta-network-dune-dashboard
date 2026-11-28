@@ -57,6 +57,11 @@ QUERIES = [  # (key, query name, viz name, viz options)
         ("treasury_usd", "Treasury reserve (USD)"), ("total_tao", "Total TAO"), ("sn8_alpha_tao", "SN8 alpha (TAO value)"),
         ("other_alpha_tao", "Other alpha (TAO value)"), ("free_tao", "Free TAO"), ("tao_usd", "TAO/USD"),
         ("as_of", "As of (UTC)"))),
+    ("hl_vault", "Vanta Hyperliquid vault", "Hyperliquid vault", cols(
+        ("vault_value_usd", "Vault value (USD)"), ("pnl_all_time_usd", "PnL all time (USD)"),
+        ("pnl_30d_usd", "PnL 30 days (USD)"), ("pnl_24h_usd", "PnL 24 h (USD)"),
+        ("leader_commission_pct", "Leader commission (%)"), ("followers", "Depositors"),
+        ("volume_all_time_usd", "Volume all time (USD)"), ("as_of", "As of (UTC)"))),
     ("top_payouts", "Vanta top 10 payouts", "Top 10 largest payouts", PAYOUT_COLS),
     ("last_payouts", "Vanta last 10 payouts", "Last 10 payouts", PAYOUT_COLS),
     ("payouts_weekly", "Vanta weekly on-chain payouts", "Payouts per week (USD)", {  # chart, not table (see viz_type)
@@ -100,6 +105,10 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
      counter("deployed_usd", "Alpha deployed", "$")),
     ("tile_treasury", "treasury", "Treasury reserve",
      counter("treasury_usd", "TAO + alpha", "$")),
+    ("tile_hl_value", "hl_vault", "HL vault value", counter("vault_value_usd", "Vanta Net Exposure Vault", "$")),
+    ("tile_hl_pnl", "hl_vault", "HL vault PnL", counter("pnl_all_time_usd", "All time", "$")),
+    ("tile_hl_commission", "hl_vault", "HL leader commission",
+     {**counter("leader_commission_pct", "Share of depositor profits"), "stringSuffix": "%"}),
     ("tile_traders", "network", "Total traders", counter("total_traders", "Incl. eliminated")),
     ("tile_funded", "network", "Funded traders",
      counter("funded_traders", "Ever funded, incl. eliminated")),
