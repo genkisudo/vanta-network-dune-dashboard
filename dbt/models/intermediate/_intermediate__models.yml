@@ -5,3 +5,8 @@ models:
     data_tests:
       - row_count_between: {arguments: {min: 1}}
       - unique: {arguments: {column_name: run_id}}
+
+  - name: int_eval_sales_run
+    description: The newest complete run's eval-sales feed, only if Python would upload it (0 or 1 row).
+    data_tests:
+      - row_count_between: {arguments: {min: 0, max: 1}}

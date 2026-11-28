@@ -48,6 +48,12 @@ sources:
       - name: derived_network_snapshot
         description: The vanta_network_snapshot aggregate row computed in Python (positions are never stored).
         meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_derived_vanta_network_snapshot.json.gz', filename=true)"}
+      - name: hyperliquid_info
+        description: Hyperliquid POST /info vaultDetails for the Vanta vault (saved only on HTTP 200).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_hyperliquid_info.json.gz', filename=true)"}
+      - name: vanta_transparency
+        description: vantatrading.io /api/transparency ({ok, data}); evaluation sales, self-reported by Vanta.
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_vanta_api_transparency.json.gz', filename=true)"}
       - name: burns_seed
         freshness: null  # no envelope / fetched_at
         description: Full burns cache (dict keyed by burn_key), one gzipped copy per run.

@@ -11,10 +11,11 @@ from collections import Counter
 
 import duckdb
 
-# Dune tables that have a gold mart. Not modelled yet: hl_vault_snapshot, vanta_eval_sales_* (no staging models).
+# Every Dune table sync_dune.py fully replaces (vanta_daily_history is append-only and rebuilt from GCS instead).
 TABLES = ["taostats_sn8_snapshot", "taostats_sn8_pool_history", "taostats_sn8_alpha_burns", "vanta_payouts",
           "vanta_payout_totals", "vanta_reserve_outflows", "vanta_buyback_events", "vanta_reserve_snapshot",
-          "treasury_reserve", "vanta_network_snapshot"]
+          "treasury_reserve", "vanta_network_snapshot", "hl_vault_snapshot", "vanta_eval_sales_daily",
+          "vanta_eval_sales_by_size", "vanta_eval_sales_totals"]
 IGNORE = {"synced_at"}
 
 
