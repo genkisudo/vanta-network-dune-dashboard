@@ -26,7 +26,7 @@ Status: **live** = on the Dune dashboard; **planned** = agreed, not built yet.
 | Evaluations sold | Count of evaluation sales since 2026-02-25 | `sales.count` → `vanta_eval_sales_totals.sales` | live |
 | Evaluation sales per week (chart) | Σ daily `usd` per ISO week (Monday start, UTC dates as Vanta gives them), split card / crypto, plus cumulative. Daily rows sum exactly to `netUsd` (checked 2026-11-28). The current week is partial | `sales.daily` → `vanta_eval_sales_daily` → `dune/eval_sales_weekly.sql` | live |
 
-Naming: these are **evaluation sales**, not total revenue. Vanta also earns SN8 emissions and the HL vault leader commission, and may have other income. Don't label any tile "revenue" unless those are added.
+Naming: these are **evaluation sales**, not total revenue. Vanta also earns SN8 emissions and the HL vault leader commission, and may have other income. Don't label any tile "revenue" unless those are added. Crypto sales are paid in USDC on Base to per-order deposit addresses, then swept to the collection wallet `0xEd1e…f509` (AGENTS.md, Wallets). That wallet moves far more than Vanta's crypto sales, so its inflows are **not** a measure of eval sales.
 
 ## Reserve, treasury and buyback
 
