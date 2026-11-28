@@ -19,12 +19,48 @@
       }
     },
     {
-      "text": "# Vanta Trading payouts & on-chain reserve\n**Total Payouts** is Vanta's official lifetime total since April 2026, on-chain and bank (Stripe) withdrawals combined (vantatrading.io/verify.json). **Onchain Payouts** counts only payouts verifiable on-chain since 2026-06-01, from Vanta's public ledger (vantatrading.io/verify/payouts.csv): USDC on Base and SN8 on Bittensor; bank withdrawals excluded. Reserve = SN8 alpha in the reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha x pool price x TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`. Treasury reserve = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets, valued at pool prices x TAO/USD, Taostats); it is separate from the on-chain reserve. Network totals (traders incl. eliminated; funded traders = ever funded by passing an evaluation or buying Instant Funded, eliminated included; 30-day trading volume) come from the Vanta validator API, with a ~24 h data delay on volume. Synced daily by sync_dune.py.",
+      "text": "## Payouts\n---\n**Total Payouts** is Vanta's official lifetime total since April 2026, on-chain and bank (Stripe) withdrawals combined ([verify.json](https://www.vantatrading.io/verify.json)). **Onchain Payouts** counts only payouts verifiable on-chain since 2026-06-01, from Vanta's public ledger ([payouts.csv](https://www.vantatrading.io/verify/payouts.csv)): USDC on Base and SN8 on Bittensor; bank withdrawals excluded. Synced daily.",
       "position": {
         "row": 6,
         "col": 0,
         "size_x": 6,
-        "size_y": 2
+        "size_y": 3
+      }
+    },
+    {
+      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha × pool price × TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`.\n- **Reserve coverage** = on-chain reserve ÷ on-chain payouts of the last 30 days, in months.\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.",
+      "position": {
+        "row": 25,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 3
+      }
+    },
+    {
+      "text": "## Network\n---\nFrom the Vanta validator API. **Traders** include eliminated accounts. **Funded traders** = ever funded by passing an evaluation or buying Instant Funded, eliminated included. **30-day volume** is USD notional, with a ~24 h data delay.",
+      "position": {
+        "row": 39,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 3
+      }
+    },
+    {
+      "text": "## Buyback\n---\nSN8 stake events of the buyback wallet `5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK`. **Received** = alpha bought with TAO + alpha transferred in; **Deployed** = alpha transferred out. USD at settlement price.",
+      "position": {
+        "row": 49,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 3
+      }
+    },
+    {
+      "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer.\n\n**Largest payouts and live feed below.**",
+      "position": {
+        "row": 60,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 3
       }
     }
   ],
@@ -32,34 +68,79 @@
     {
       "query": "tile_total_paid_all",
       "position": {
-        "row": 8,
+        "row": 9,
         "col": 0,
-        "size_x": 2,
+        "size_x": 3,
         "size_y": 4
       }
     },
     {
       "query": "tile_total_paid",
       "position": {
-        "row": 8,
-        "col": 2,
-        "size_x": 2,
+        "row": 9,
+        "col": 3,
+        "size_x": 3,
+        "size_y": 4
+      }
+    },
+    {
+      "query": "payouts_weekly",
+      "position": {
+        "row": 13,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 8
+      }
+    },
+    {
+      "query": "kpis",
+      "position": {
+        "row": 21,
+        "col": 0,
+        "size_x": 6,
         "size_y": 4
       }
     },
     {
       "query": "tile_reserve",
       "position": {
-        "row": 8,
+        "row": 28,
+        "col": 0,
+        "size_x": 2,
+        "size_y": 4
+      }
+    },
+    {
+      "query": "tile_coverage",
+      "position": {
+        "row": 28,
+        "col": 2,
+        "size_x": 2,
+        "size_y": 4
+      }
+    },
+    {
+      "query": "tile_treasury",
+      "position": {
+        "row": 28,
         "col": 4,
         "size_x": 2,
         "size_y": 4
       }
     },
     {
+      "query": "treasury",
+      "position": {
+        "row": 32,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 4
+      }
+    },
+    {
       "query": "tile_traders",
       "position": {
-        "row": 12,
+        "row": 42,
         "col": 0,
         "size_x": 2,
         "size_y": 4
@@ -68,7 +149,7 @@
     {
       "query": "tile_funded",
       "position": {
-        "row": 12,
+        "row": 42,
         "col": 2,
         "size_x": 2,
         "size_y": 4
@@ -77,70 +158,43 @@
     {
       "query": "tile_volume",
       "position": {
-        "row": 12,
+        "row": 42,
         "col": 4,
         "size_x": 2,
         "size_y": 4
       }
     },
     {
-      "query": "tile_buyback_deployed_usd",
-      "position": {
-        "row": 16,
-        "col": 0,
-        "size_x": 2,
-        "size_y": 4
-      }
-    },
-    {
-      "query": "tile_treasury",
-      "position": {
-        "row": 16,
-        "col": 2,
-        "size_x": 4,
-        "size_y": 4
-      }
-    },
-    {
-      "query": "tile_buyback_received",
-      "position": {
-        "row": 20,
-        "col": 0,
-        "size_x": 6,
-        "size_y": 7
-      }
-    },
-    {
-      "query": "kpis",
-      "position": {
-        "row": 27,
-        "col": 0,
-        "size_x": 6,
-        "size_y": 4
-      }
-    },
-    {
       "query": "network",
       "position": {
-        "row": 31,
+        "row": 46,
         "col": 0,
         "size_x": 6,
         "size_y": 3
       }
     },
     {
-      "query": "buyback",
+      "query": "tile_buyback_received",
       "position": {
-        "row": 34,
+        "row": 52,
         "col": 0,
-        "size_x": 6,
+        "size_x": 3,
         "size_y": 4
       }
     },
     {
-      "query": "treasury",
+      "query": "tile_buyback_deployed_usd",
       "position": {
-        "row": 38,
+        "row": 52,
+        "col": 3,
+        "size_x": 3,
+        "size_y": 4
+      }
+    },
+    {
+      "query": "buyback",
+      "position": {
+        "row": 56,
         "col": 0,
         "size_x": 6,
         "size_y": 4
@@ -149,7 +203,7 @@
     {
       "query": "top_payouts",
       "position": {
-        "row": 42,
+        "row": 63,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -158,7 +212,7 @@
     {
       "query": "last_payouts",
       "position": {
-        "row": 50,
+        "row": 71,
         "col": 0,
         "size_x": 6,
         "size_y": 8
