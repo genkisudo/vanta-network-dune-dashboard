@@ -1,0 +1,7 @@
+# Daily sync (sync_dune.py, dune/publish.py) and CI. Pinned to the set CI installed on 2026-11-28, so a new
+# release can't break the daily run unnoticed; bump on purpose. The dbt toolchain is in dbt/requirements.txt.
+requests==2.34.2
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.20
+urllib3==2.8.0
