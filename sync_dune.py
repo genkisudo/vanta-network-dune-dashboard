@@ -26,7 +26,8 @@ Raw landing: every API response of a run is saved untouched to raw_out/<run>/ (g
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
 including DUNE_NAMESPACE and DUNE_PRIVATE).
 """
-import calendar, csv, gzip, io, json, logging, os, re, sys, time
+import calendar, csv, gzip, hashlib, io, json, logging, os, re, sys, threading, time
+from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 import requests
 
@@ -114,6 +115,7 @@ def ts(x):  # '2026-11-02T16:04:00.000Z' -> '2026-11-02T16:04:00Z'
 
 
 _raw = {"dir": None, "n": 0}  # set by main(); None (tests, imports) = don't save
+_raw_lock = threading.Lock()   # two fetch threads (Taostats + other APIs) save raw files at the same time
 
 
 def raw_save(source, url, params, body):
@@ -124,10 +126,12 @@ def raw_save(source, url, params, body):
     if not _raw["dir"] or any(url.endswith(x) or x + "?" in url for x in RAW_SKIP):
         return
     try:
-        _raw["n"] += 1
+        with _raw_lock:  # unique, increasing NNN across both fetch threads
+            _raw["n"] += 1
+            n = _raw["n"]
         slug = re.sub(r"[^A-Za-z0-9]+", "_", url.split("://")[-1].split("/", 1)[-1]).strip("_")[:80]
         os.makedirs(_raw["dir"], exist_ok=True)
-        stem = f"{_raw['n']:03d}_{source}_{slug}"
+        stem = f"{n:03d}_{source}_{slug}"
         env = {"source": source, "url": url, "params": params or {}, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "run": _raw.get("run"), "body": body}
         if isinstance(body, str):
@@ -209,17 +213,78 @@ def dune(method, path, **kw):
         return r.json() if r.text else {}
 
 
-def replace_table(name, description, schema, rows):
-    res = dune("POST", "/uploads", json={"namespace": NS, "table_name": name, "description": description,
-                                         "is_private": PRIVATE, "schema": schema})
-    log.info("dune table %s: %s", res.get("full_name"), "exists" if res.get("already_existed") else "created")
-    dune("POST", f"/uploads/{NS}/{name}/clear")
+DUNE_STATE = os.path.join(HERE, "state", "dune_tables.json")  # {table: sha256 of the last upload}; restored with state/
+SHADOW_OUT = os.path.join(HERE, "shadow_out")  # NDJSON of every table this run would upload (dbt shadow comparison)
+_dune_state = {"tables": None, "force": False, "dry": False}  # main() sets force (--full) and dry (--no-dune)
+
+
+def load_dune_state():
+    if _dune_state["tables"] is None:
+        try:
+            with open(DUNE_STATE) as f:
+                _dune_state["tables"] = json.load(f)
+        except (OSError, ValueError):
+            _dune_state["tables"] = {}  # missing / unreadable: every table gets the full create -> clear -> insert
+    return _dune_state["tables"]
+
+
+def save_dune_state():
+    os.makedirs(os.path.dirname(DUNE_STATE), exist_ok=True)
+    tmp = DUNE_STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(_dune_state["tables"], f, indent=1, sort_keys=True)
+    os.replace(tmp, DUNE_STATE)
+
+
+def write_shadow(name, body):
+    """This run's rows for `name`, exactly as sent to Dune, for the dbt shadow comparison. Never raises."""
+    try:
+        os.makedirs(SHADOW_OUT, exist_ok=True)
+        with open(os.path.join(SHADOW_OUT, name + ".ndjson"), "wb") as f:
+            f.write(body)
+    except OSError as e:
+        log.warning("shadow copy of %s not saved: %s", name, e)
+
+
+def replace_table(name, description, schema, rows, force=False):
+    """create (only if not known to exist) -> clear -> insert. Skipped (0 calls) if the rows and schema are
+    byte-identical to the last successful upload of this table. force=True (or --full) always uploads."""
+    full = f"dune.{NS}.{name}"
     body = "\n".join(json.dumps(r) for r in rows).encode()
+    write_shadow(name, body)
+    if _dune_state["dry"]:
+        log.info("dune %s: --no-dune, %d rows not uploaded", name, len(rows))
+        return full
+    known = load_dune_state()
+    digest = hashlib.sha256(json.dumps([NS, description, schema], sort_keys=True).encode() + b"\0" + body).hexdigest()
+    if known.get(name) == digest and not (force or _dune_state["force"]):
+        log.info("dune %s: unchanged since the last upload (%d rows), skipped", name, len(rows))
+        return full
+
+    def create():
+        res = dune("POST", "/uploads", json={"namespace": NS, "table_name": name, "description": description,
+                                             "is_private": PRIVATE, "schema": schema})
+        log.info("dune table %s: %s", res.get("full_name"), "exists" if res.get("already_existed") else "created")
+
+    if name not in known:
+        create()
+    try:
+        dune("POST", f"/uploads/{NS}/{name}/clear")
+    except RuntimeError as e:
+        if "HTTP 404" not in str(e):
+            raise
+        log.warning("dune %s: not found on clear, creating it", name)  # deleted on Dune since the last upload
+        create()
+        dune("POST", f"/uploads/{NS}/{name}/clear")
+    known.pop(name, None)  # cleared: until the insert succeeds, never skip this table
+    save_dune_state()
     ins = dune("POST", f"/uploads/{NS}/{name}/insert", data=body, headers={"Content-Type": "application/x-ndjson"})
     if ins.get("rows_written") is not None and int(ins["rows_written"]) != len(rows):
         raise RuntimeError(f"{name}: wrote {ins.get('rows_written')} rows, expected {len(rows)}")
     log.info("dune insert %s: %s", name, ins)
-    return res.get("full_name") or f"dune.{NS}.{name}"
+    known[name] = digest
+    save_dune_state()
+    return full
 
 
 # ---------------- fetchers ----------------
@@ -605,7 +670,7 @@ def rebuild_history(folder):
     rows.sort(key=lambda r: r["synced_at"])
     # exactly the schema's columns: files written before a column existed get NULL (e.g. funded_traders before 2026-11-25)
     rows = [{c["name"]: r.get(c["name"]) for c in HISTORY_SCHEMA} for r in rows]
-    return replace_table(HISTORY_TABLE, HISTORY_DESC, HISTORY_SCHEMA, rows), len(rows)
+    return replace_table(HISTORY_TABLE, HISTORY_DESC, HISTORY_SCHEMA, rows, force=True), len(rows)
 
 
 # ---------------- sanity checks vs the last good run (before any Dune clear) ----------------
@@ -761,11 +826,23 @@ def optional_upload(label, tables):
     return names
 
 
+def fetch_other_apis():
+    """Every non-Taostats fetch, run in the second thread: (payouts, totals, network, hl_vault, eval_sales).
+    Payouts and totals raise (they're required); the other three return None to skip only their tables."""
+    payouts = fetch_vanta_payouts()
+    totals = fetch_payout_totals()
+    eval_sales = fetch_eval_sales()  # Vanta /api/transparency: None = skip only these tables
+    hl_vault = fetch_hl_vault()  # Hyperliquid API: None = skip only this table
+    network = fetch_network_snapshot()  # validator API (23 MB, slowest): None = skip only this table
+    return payouts, totals, network, hl_vault, eval_sales
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.FileHandler(LOG), logging.StreamHandler(sys.stdout)])
     load_dotenv()
-    for k in ("TAOSTATS_API_KEY", "DUNE_API_KEY"):
+    dry = "--no-dune" in sys.argv  # fetch + checks + shadow_out/ only: no Dune call, no history row, no baseline update
+    for k in ("TAOSTATS_API_KEY",) + (() if dry else ("DUNE_API_KEY",)):
         if not os.environ.get(k):
             log.error("missing env var %s", k)
             return 2
@@ -775,22 +852,23 @@ def main():
         return 0
     t0 = time.time()
     full = "--full" in sys.argv
+    _dune_state.update(force=full, dry=dry)  # --full also re-uploads tables that look unchanged
     _raw["run"] = raw_run_name()
     _raw["dir"] = os.path.join(RAW_OUT, _raw["run"])
-    log.info("=== SN8 sync start (namespace=%s private=%s full=%s)", NS, PRIVATE, full)
+    log.info("=== SN8 sync start (namespace=%s private=%s full=%s dry=%s)", NS, PRIVATE, full, dry)
     try:
-        snap = fetch_snapshot()
-        hist = fetch_pool_history()
-        burns = fetch_burns(full)
-        payouts = fetch_vanta_payouts()
-        totals = fetch_payout_totals()
-        outflows = fetch_outflows()
-        reserve = fetch_reserve()
-        buyback = fetch_buyback()
-        treasury = fetch_treasury()
-        network = fetch_network_snapshot()  # validator API: None = skip only this table
-        hl_vault = fetch_hl_vault()  # Hyperliquid API: None = skip only this table
-        eval_sales = fetch_eval_sales()  # Vanta /api/transparency: None = skip only these tables
+        # Two threads: Taostats calls stay strictly serial (MIN_GAP rate limit) in this thread, while the other
+        # APIs (Vanta, validator, Hyperliquid), which don't share that limit, run in the second one meanwhile.
+        with ThreadPoolExecutor(max_workers=1, thread_name_prefix="web") as pool:
+            web = pool.submit(fetch_other_apis)
+            snap = fetch_snapshot()
+            hist = fetch_pool_history()
+            burns = fetch_burns(full)
+            outflows = fetch_outflows()
+            reserve = fetch_reserve()
+            buyback = fetch_buyback()
+            treasury = fetch_treasury()
+            payouts, totals, network, hl_vault, eval_sales = web.result()
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
                  len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
                  payouts[-1]["ts"] if payouts else None, len(outflows), reserve[0]["alpha_balance"], reserve[0]["total_usd"])
@@ -829,7 +907,8 @@ def main():
         if network:
             log.info("fetched: network %s", network[0])
             names.append(replace_table("vanta_network_snapshot", "Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA, network))
-        append_history(history_row(snap, payouts, totals, reserve, treasury, network))  # before the optional uploads
+        if not dry:
+            append_history(history_row(snap, payouts, totals, reserve, treasury, network))  # before the optional uploads
         if hl_vault:
             log.info("fetched: hl vault %s", hl_vault[0])
             names += optional_upload("Hyperliquid vault", [("hl_vault_snapshot", f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA, hl_vault)])
@@ -842,7 +921,8 @@ def main():
                 ("vanta_eval_sales_by_size", f"Vanta evaluation sales by account size, lifetime (size_usd NULL = no size given by Vanta). {src}.", EVAL_SIZE_SCHEMA, by_size),
                 ("vanta_eval_sales_totals", f"Vanta evaluation sales lifetime totals (net USD). {src}.", EVAL_TOTALS_SCHEMA, etotals),
             ])
-        save_baseline(last, cur)  # only after a successful run, so an aborted run never moves the baseline
+        if not dry:
+            save_baseline(last, cur)  # only after a successful run, so an aborted run never moves the baseline
     except Exception as e:
         log.exception("sync FAILED: %s", e)
         return 1

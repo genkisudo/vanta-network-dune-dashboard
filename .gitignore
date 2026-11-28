@@ -24,6 +24,7 @@ __pycache__/
 .DS_Store
 history_out/
 raw_out/
+shadow_out/
 # dbt: local bronze copy, DuckDB files and build output are never committed
 dbt/data/
 dbt/*.duckdb
@@ -35,3 +36,4 @@ dbt/dbt_packages/
 # Local reference only (example Dune dashboard), never commit
 dune_dashboard_example/
 dbt/.user.yml
+shadow_bronze/

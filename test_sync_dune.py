@@ -16,6 +16,8 @@ def setUpModule():
     # main() turns raw saving on; never let tests write into the real raw_out/ (2026-11-24: test CSVs landed in GCS)
     s.RAW_OUT = _TMP_RAW
     s.BASELINE = os.path.join(_TMP_RAW, "last_good.json")  # never read or write the real state/last_good.json
+    s.DUNE_STATE = os.path.join(_TMP_RAW, "dune_tables.json")  # nor the real Dune upload state / shadow files
+    s.SHADOW_OUT = os.path.join(_TMP_RAW, "shadow_out")
 
 
 def tearDownModule():
@@ -27,6 +29,8 @@ class _Base(unittest.TestCase):
     def setUp(self):
         self.addCleanup(s._raw.update, {"dir": None, "n": 0, "run": None})  # raw saving off again after every test
         self.addCleanup(lambda: os.path.exists(s.BASELINE) and os.remove(s.BASELINE))  # no baseline leaks between tests
+        self.addCleanup(lambda: os.path.exists(s.DUNE_STATE) and os.remove(s.DUNE_STATE))
+        self.addCleanup(s._dune_state.update, {"tables": None, "force": False, "dry": False})
 
 R = s.RESERVE
 TRADER = "5TraderTraderTraderTraderTraderTraderTraderTrad"
@@ -891,3 +895,69 @@ class SanityMain(_Base):
         self.assertEqual(rep.call_count, 9)
         self.assertNotIn("vanta_eval_sales_totals", [c.args[0] for c in rep.call_args_list])
         self.assertNotIn("eval_net_usd", s.load_baseline())
+
+
+class ReplaceTable(_Base):
+    """Change detection: unchanged tables cost 0 Dune calls; known tables skip the create call."""
+    SCHEMA = [s.col("a", s.I)]
+
+    def calls(self, rows, side_effect=None, **kw):
+        ok = lambda m, path, **k: {"rows_written": len(rows)} if path.endswith("/insert") else {}  # noqa: E731
+        with mock.patch.object(s, "dune", side_effect=side_effect or ok) as d:
+            s.replace_table("t", "desc", self.SCHEMA, rows, **kw)
+        return [c.args[1].rsplit("/", 1)[-1] for c in d.call_args_list]
+
+    def test_first_upload_then_unchanged_then_changed(self):
+        self.assertEqual(self.calls([{"a": 1}]), ["uploads", "clear", "insert"])
+        self.assertEqual(self.calls([{"a": 1}]), [])                   # identical rows: skipped
+        self.assertEqual(self.calls([{"a": 1}, {"a": 2}]), ["clear", "insert"])  # changed, known table: no create
+        self.assertEqual(self.calls([{"a": 1}, {"a": 2}], force=True), ["clear", "insert"])
+        with open(os.path.join(s.SHADOW_OUT, "t.ndjson")) as f:
+            self.assertEqual(f.read(), '{"a": 1}\n{"a": 2}')
+
+    def test_full_flag_forces_upload(self):
+        self.calls([{"a": 1}])
+        s._dune_state["force"] = True
+        self.assertEqual(self.calls([{"a": 1}]), ["clear", "insert"])
+
+    def test_table_deleted_on_dune_is_recreated(self):
+        self.calls([{"a": 1}])
+        seen = []
+
+        def dune(m, path, **k):
+            seen.append(path)
+            if path.endswith("/clear") and seen.count(path) == 1:
+                raise RuntimeError("Dune POST /clear -> HTTP 404: not found")
+            return {"rows_written": 1} if path.endswith("/insert") else {}
+        self.assertEqual(self.calls([{"a": 2}], side_effect=dune), ["clear", "uploads", "clear", "insert"])
+
+    def test_failed_insert_never_marks_the_table_unchanged(self):
+        self.calls([{"a": 1}])
+
+        def dune(m, path, **k):
+            if path.endswith("/insert"):
+                raise RuntimeError("Dune POST insert -> HTTP 500")
+            return {}
+        with self.assertRaises(RuntimeError):
+            self.calls([{"a": 2}], side_effect=dune)
+        self.assertNotIn("t", s.load_dune_state())
+        s._dune_state["tables"] = None  # next run reads the file again
+        self.assertEqual(self.calls([{"a": 1}]), ["uploads", "clear", "insert"])  # even the old rows go up again
+
+    def test_no_dune_makes_no_calls_but_writes_shadow(self):
+        s._dune_state["dry"] = True
+        self.assertEqual(self.calls([{"a": 5}]), [])
+        self.assertTrue(os.path.exists(os.path.join(s.SHADOW_OUT, "t.ndjson")))
+        self.assertFalse(os.path.exists(s.DUNE_STATE))
+
+
+class ParallelRaw(_Base):
+    def test_raw_numbers_unique_across_threads(self):
+        import threading
+        s._raw.update(dir=tempfile.mkdtemp(dir=_TMP_RAW), n=0, run="r")
+        ts_ = [threading.Thread(target=lambda i=i: [s.raw_save("x", f"https://h/p{i}_{j}", {}, {}) for j in range(25)])
+               for i in range(4)]
+        [t.start() for t in ts_]
+        [t.join() for t in ts_]
+        nums = sorted(int(f[:3]) for f in os.listdir(s._raw["dir"]))
+        self.assertEqual(nums, list(range(1, 101)))

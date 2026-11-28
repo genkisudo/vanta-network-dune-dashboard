@@ -21,7 +21,7 @@ Folders: `dbt/models/staging/<source>/`, `dbt/models/intermediate/`, `dbt/models
 ## Environments: dev and prod
 | | dev | prod |
 |---|---|---|
-| Who runs it | You / agents, locally or on PR branches | GitHub Actions on `main` only (later Prefect) |
+| Who runs it | You / agents, locally or on PR branches | GitHub Actions on `main` only (started by Cloud Scheduler) |
 | dbt target | `dev`: `dbt/dev.duckdb` | `prod`: `dbt/prod.duckdb` built in CI |
 | Bronze input | Local copy of the GCS raw prefix (read-only) | GCS raw prefix |
 | Writes to GCS | Never | Raw landing + history (create-only service account) |
@@ -113,7 +113,7 @@ Port the Python unit tests' cases as dbt unit tests (`dbt:adding-dbt-unit-test`)
 `vars`) + `kpis_payouts`. Tests: row counts (`row_count_between`), `positive`, `not_null`, `unique`, `accepted_values`.
 Checked against run `gh46035702130` (2026-11-27): payouts 353 / $1,002,961, reserve 27,706.7 α / $196,926,
 treasury 39,389 TAO / $7,277,352, outflows 426, buyback 177 rows, all exact.
-**Still to do:** marts for the SN8 tables (snapshot, pool_history, burns), network snapshot.
+**Done 2026-11-28:** marts for the SN8 tables (snapshot, pool_history, burns) and the network snapshot; all 10 matched a live run row by row.
 **Freshness (done 2026-11-28):** `dbt/dbt.sh source freshness` (offline) checks every bronze source on `fetched_at`
 (`daily_history` on `synced_at`): warn after 30 h, error after 54 h (one / two missed daily runs; looser than the 36 h first planned,
 so a single late cron only warns). `payouts_csv` and `burns_seed` have no timestamp and aren't checked. A stale local pull also trips it.
@@ -123,7 +123,7 @@ One mart per Dune table, same columns: `vanta_payouts`, `vanta_reserve_outflows`
 Data tests replace the in-script empty check: `not_null`, `unique` on (tx_hash, subaccount_id, amount_usd, ts),
 `accepted_values` on direction, row count > 0, freshness on `fetched_at` < 36 h, reserve alpha > 0.
 
-### 5. Shadow comparison (1–2 weeks)
+### 5. Shadow comparison (1–2 weeks) — live in CI since 2026-11-28 (`dbt/scripts/shadow_compare.py`)
 CI job after the sync: build dbt, then compare each mart with the rows the script uploaded in the same run
 (written locally as NDJSON, no Dune read). Check row counts, sums of USD/alpha, max ts. Differences warn in the job
 summary; they never fail the sync. Exit criterion: 7 consecutive daily runs with exact matches.
@@ -135,7 +135,7 @@ Then thin out `dune/kpis.sql` to read the `kpis_payouts` mart plus the Base USDC
 `dune query run 9168090` (1 call).
 
 ### 7. Later (not part of this plan)
-Prefect orchestration, BigQuery external tables over the same GCS prefix, Docker if Prefect workers need it.
+BigQuery external tables over the same GCS prefix. Prefect was dropped on 2026-11-28 (Cloud Scheduler + GitHub Actions cover scheduling; see AGENTS.md).
 
 ## Cost
 | Step | Dune calls | Extra source API calls |
