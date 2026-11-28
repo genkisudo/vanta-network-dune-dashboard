@@ -67,6 +67,12 @@ QUERIES = [  # (key, query name, viz name, viz options)
         "seriesOptions": {  # black and white: black columns, grey line
             "paid_usd": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Paid per week", "color": "#111111"},
             "cumulative_usd": {"type": "line", "yAxis": 1, "zIndex": 1, "name": "Cumulative", "color": "#9E9E9E"}}}),
+    ("traders_daily", "Vanta total traders per day", "Total traders per day", {  # chart, from vanta_daily_history
+        "globalSeriesType": "column", "sortX": True, "legend": {"enabled": False}, "series": {"stacking": None},
+        "xAxis": {"title": {"text": "Day"}}, "yAxis": [{"title": {"text": "Total traders (incl. eliminated)"}}],
+        "columnMapping": {"day": "x", "total_traders": "y"},
+        "seriesOptions": {"total_traders": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Total traders",
+                                            "color": "#111111"}}}),
 ]
 
 

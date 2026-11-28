@@ -55,5 +55,9 @@
   "payouts_weekly": {
     "query_id": 9207105,
     "viz_id": 13261539
+  },
+  "traders_daily": {
+    "query_id": 9207145,
+    "viz_id": 13261585
   }
 }

@@ -61,6 +61,8 @@ PAYOUTS_SINCE = "2026-06-01"
 VERIFY_URL = "https://www.vantatrading.io/verify.json"  # Vanta's public totals (all rails incl. bank/Stripe), no key needed
 PAYOUTS_CSV_URL = "https://www.vantatrading.io/verify/payouts.csv"  # per-payout ledger; verify.json's `payouts` list briefly went missing on 2026-11-24
 VERIFY_RETRIES = 3      # retries on network errors / 429 / 5xx, backoff 15s, 30s, 45s
+HL_INFO_URL = "https://api.hyperliquid.xyz/info"  # Hyperliquid public info API, no key
+HL_VAULT = "0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1"  # Vanta Net Exposure Vault on Hyperliquid
 VALIDATOR_URL = "https://validator.mainnet.vantatrading.io"  # override with env VALIDATOR_URL; see docs/validator_api.md
 DAY_MS = 86_400_000
 # Validator buckets that mean "funded" (Vanta's vali_objects/enums/miner_bucket_enum.py): reached by passing the
@@ -452,6 +454,51 @@ def fetch_network_snapshot():
     return rows
 
 
+def fetch_hl_vault():
+    """1 row: Hyperliquid vault value, PnL (all time / 30 d / 7 d / 24 h) and leader commission, from `vaultDetails`.
+    Returns None on any failure or empty data: like the validator step, it skips only its own table."""
+    try:
+        r = None
+        for attempt in range(3):  # 2 retries on network errors / 429 / 5xx, 15s apart
+            try:
+                r = requests.post(HL_INFO_URL, json={"type": "vaultDetails", "vaultAddress": HL_VAULT}, timeout=30)
+                if r.status_code != 429 and r.status_code < 500:
+                    break
+            except requests.RequestException as e:
+                if attempt == 2:
+                    raise
+                log.warning("hyperliquid: %s", e)
+            if attempt < 2:
+                time.sleep(15)
+        if r.status_code != 200:
+            raise RuntimeError(f"hyperliquid vaultDetails -> HTTP {r.status_code}: {r.text[:200]}")
+        j = r.json()
+        raw_save("hyperliquid", HL_INFO_URL, {"type": "vaultDetails", "vaultAddress": HL_VAULT}, j)
+        port = dict(j.get("portfolio") or [])
+
+        def last(period, key):
+            h = (port.get(period) or {}).get(key) or []
+            return (h[-1][0], num(h[-1][1])) if h else (None, None)
+
+        as_of_ms, value = last("allTime", "accountValueHistory")
+        if not value:
+            raise RuntimeError("hyperliquid vault: no account value")
+        return [{
+            "vault_address": HL_VAULT, "name": j.get("name"), "leader": j.get("leader"),
+            "account_value_usd": value, "pnl_all_time_usd": last("allTime", "pnlHistory")[1],
+            "pnl_30d_usd": last("month", "pnlHistory")[1], "pnl_7d_usd": last("week", "pnlHistory")[1],
+            "pnl_24h_usd": last("day", "pnlHistory")[1], "volume_all_time_usd": num((port.get("allTime") or {}).get("vlm")),
+            "leader_commission": num(j.get("leaderCommission")), "leader_fraction": num(j.get("leaderFraction")),
+            "apr": num(j.get("apr")), "followers": len(j.get("followers") or []), "is_closed": int(bool(j.get("isClosed"))),
+            "as_of": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(as_of_ms / 1000)),
+            "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }]
+    except Exception as e:
+        log.warning("hyperliquid vault skipped: %s", e)
+        write_step_summary(str(e), heading="Hyperliquid vault table skipped", table="hl_vault_snapshot")
+        return None
+
+
 def burn_key(d):
     return f'{d["block_number"]}|{d.get("extrinsic_id")}|{d["hotkey"]}|{d["coldkey"]}|{d["amount"]}'
 
@@ -575,6 +622,9 @@ RESERVE_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("walle
     "alpha_balance", "alpha_value_tao", "alpha_price_tao", "free_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
 TREASURY_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("wallet", V)] + [col(c, D) for c in (
     "free_tao", "sn8_alpha_tao", "other_alpha_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
+HL_VAULT_SCHEMA = [col("vault_address", V, False), col("name", V), col("leader", V)] + [col(c, D) for c in (
+    "account_value_usd", "pnl_all_time_usd", "pnl_30d_usd", "pnl_7d_usd", "pnl_24h_usd", "volume_all_time_usd",
+    "leader_commission", "leader_fraction", "apr")] + [col("followers", I), col("is_closed", B), col("as_of", T), col("synced_at", T)]
 
 
 def main():
@@ -605,6 +655,7 @@ def main():
         buyback = fetch_buyback()
         treasury = fetch_treasury()
         network = fetch_network_snapshot()  # validator API: None = skip only this table
+        hl_vault = fetch_hl_vault()  # Hyperliquid API: None = skip only this table
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
                  len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
                  payouts[-1]["ts"] if payouts else None, len(outflows), reserve[0]["alpha_balance"], reserve[0]["total_usd"])
@@ -628,6 +679,9 @@ def main():
         if network:
             log.info("fetched: network %s", network[0])
             names.append(replace_table("vanta_network_snapshot", "Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA, network))
+        if hl_vault:
+            log.info("fetched: hl vault %s", hl_vault[0])
+            names.append(replace_table("hl_vault_snapshot", f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA, hl_vault))
         append_history(history_row(snap, payouts, totals, reserve, treasury, network))
     except Exception as e:
         log.exception("sync FAILED: %s", e)

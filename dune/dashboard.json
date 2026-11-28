@@ -48,7 +48,7 @@
     {
       "text": "## Buyback\n---\nSN8 stake events of the buyback wallet `5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK`. **Received** = alpha bought with TAO + alpha transferred in; **Deployed** = alpha transferred out. USD at settlement price.",
       "position": {
-        "row": 49,
+        "row": 57,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -57,7 +57,7 @@
     {
       "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer.\n\n**Largest payouts and live feed below.**",
       "position": {
-        "row": 60,
+        "row": 68,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -165,9 +165,18 @@
       }
     },
     {
+      "query": "traders_daily",
+      "position": {
+        "row": 49,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 8
+      }
+    },
+    {
       "query": "tile_buyback_received",
       "position": {
-        "row": 52,
+        "row": 60,
         "col": 0,
         "size_x": 3,
         "size_y": 4
@@ -176,7 +185,7 @@
     {
       "query": "tile_buyback_deployed_usd",
       "position": {
-        "row": 52,
+        "row": 60,
         "col": 3,
         "size_x": 3,
         "size_y": 4
@@ -185,7 +194,7 @@
     {
       "query": "buyback",
       "position": {
-        "row": 56,
+        "row": 64,
         "col": 0,
         "size_x": 6,
         "size_y": 4
@@ -194,7 +203,7 @@
     {
       "query": "top_payouts",
       "position": {
-        "row": 63,
+        "row": 71,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -203,7 +212,7 @@
     {
       "query": "last_payouts",
       "position": {
-        "row": 71,
+        "row": 79,
         "col": 0,
         "size_x": 6,
         "size_y": 8
