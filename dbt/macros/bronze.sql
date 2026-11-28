@@ -20,3 +20,6 @@
 
 -- local runs never count (they are never uploaded, but guard anyway)
 {% macro not_local(filename) -%} {{ run_id(filename) }} not like '%\_local' escape '\' {%- endmacro %}
+
+-- Gold: the newest complete run (int_complete_runs), the same for every mart. Never union runs.
+{% macro latest_run() -%} (select max(run_id) from {{ ref('int_complete_runs') }}) {%- endmacro %}

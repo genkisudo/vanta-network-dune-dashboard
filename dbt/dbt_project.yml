@@ -22,3 +22,15 @@ models:
     marts:          # gold: final tables, same names/columns as the Dune tables
       +materialized: table
       +schema: gold
+
+vars:  # mirror the constants in sync_dune.py
+  netuid: 8
+  payouts_since: "2026-06-01"
+  reserve: "5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn"
+  buyback: "5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK"
+  treasury: "5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y"
+  internal_wallets:  # INTERNAL: transfers to these are not reserve outflows
+    - "5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn"
+    - "5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK"
+    - "5EjfvkK5NzwDegKAub73rXDrgwUxnEuo26Dsi4mGJ6FV7jc5"
+    - "5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y"

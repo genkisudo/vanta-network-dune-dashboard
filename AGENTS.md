@@ -158,7 +158,7 @@ The MVP is live. `fetch_network_snapshot()` writes `vanta_network_snapshot` (tot
 **Rules.** Publish **aggregates only**: no per-trader positions or P&L, per Vanta's terms (`dune_plan.md`). Account-level status rows are okay only if they hold no positions. **If the validator API fails, returns nothing usable, or is stale, skip only the validator tables** (decided 2026-11-21). Log a warning, append a GitHub Actions job summary when `GITHUB_STEP_SUMMARY` is set, leave those Dune tables untouched (keep the last good data, never clear them), and keep updating payouts, reserve and the SN8 tables as normal. The run exits 0. An empty pool history, burns list, payout ledger, outflow list, or a zero reserve alpha balance still aborts before any Dune clear, as before.
 
 ## Planned: dbt + Prefect (dbt in progress, Prefect not started)
-The project is moving to **dbt** (modelling) and **Prefect** (orchestration). **Status 2026-11-24:** raw landing to GCS is live, and the dbt Core + DuckDB project in `dbt/` has bronze sources and silver models (steps 1–3 of `docs/dbt-duckdb-plan.md`, which is the detailed, current plan). **Resume here:** step 4, gold models. Prefect isn't set up yet. The section below is the original target shape.
+The project is moving to **dbt** (modelling) and **Prefect** (orchestration). **Status 2026-11-24:** raw landing to GCS is live, and the dbt Core + DuckDB project in `dbt/` has bronze sources and silver models (steps 1–3 of `docs/dbt-duckdb-plan.md`, which is the detailed, current plan). **Resume here:** step 4, rest of the gold models (payouts, totals, reserve, treasury, outflows, buyback and `kpis_payouts` are done and match production; SN8 + network marts remain). Prefect isn't set up yet. The section below is the original target shape.
 
 **Why.** Today one script does extract, transform and load, and Dune SQL holds the metric logic (`dune/*.sql`). That's fine for 7 tables, but metric definitions (pass rate, 30-day volume, reserve) are spread between Python and SQL, there are no data tests, and scheduling/retries live in a GitHub Actions cron plus hand-written retry loops.
 
@@ -197,6 +197,8 @@ Buyback wallet: 5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK
 https://taostats.io/account/5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK/transactions
 
 Vanta Trading reserve wallet (SN8 held to pay Vanta Trading traders): 5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn
+
+**Roles per the user (2026-11-28):** `5EBzTWPQ…EmuYn` (`RESERVE` in code) is the **Vanta Trading miner wallet**, used for buybacks, burns and alpha transfers related to Vanta Trading activity. `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (`TREASURY`) is the **SN8 owner / primary address**: in Bittensor subnets the owner address is the project's main treasury/control wallet. The code constants and dashboard labels ("Reserve", "Treasury reserve") stay as they are (decided 2026-11-28: do not rename).
 
 Base USDC payout wallet (pays traders): 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 (checked 2026-11-28: it sent all 12 sampled Base payouts from `payouts.csv`; it has EIP-7702 delegation code)
 

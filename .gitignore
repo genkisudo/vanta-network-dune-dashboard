@@ -34,3 +34,4 @@ dbt/dbt_packages/
 
 # Local reference only (example Dune dashboard), never commit
 dune_dashboard_example/
+dbt/.user.yml
