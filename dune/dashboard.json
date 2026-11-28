@@ -10,7 +10,7 @@
       }
     },
     {
-      "text": "# Vanta Network\n***\n### The next-gen, decentralized trading platform built on Bittensor to fund skilled traders. \n\nUp to 100% profit split | \nScaled funding up to  $1M \n\n\n> [Website](https://t.co/1Xbut3uWc8) \u2022 [Vanta on X](https://x.com/VantaTrading) \u2022 \n[Vanta's Founder on X](https://x.com/0xarrash) \u2022 ",
+      "text": "# Vanta Network\n***\n### The next-gen, decentralized trading platform built on Bittensor to fund skilled traders. \n\nUp to 100% profit split | \nScaled funding up to  $1M \n\n\n> [Website](https://t.co/1Xbut3uWc8) • [Vanta on X](https://x.com/VantaTrading) • \n[Vanta's Founder on X](https://x.com/0xarrash) • ",
       "position": {
         "row": 0,
         "col": 1,
@@ -28,7 +28,7 @@
       }
     },
     {
-      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha \u00d7 pool price \u00d7 TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`.\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.",
+      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha × pool price × TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`.\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.",
       "position": {
         "row": 25,
         "col": 0,
@@ -48,16 +48,7 @@
     {
       "text": "## Buyback\n---\nSN8 stake events of the buyback wallet `5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK`. **Received** = alpha bought with TAO + alpha transferred in; **Deployed** = alpha transferred out. USD at settlement price.",
       "position": {
-        "row": 57,
-        "col": 0,
-        "size_x": 6,
-        "size_y": 3
-      }
-    },
-    {
-      "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer.\n\n**Largest payouts and live feed below.**",
-      "position": {
-        "row": 79,
+        "row": 49,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -66,7 +57,16 @@
     {
       "text": "## Hyperliquid Vault\n---\n[Vanta Net Exposure Vault](https://app.hyperliquid.xyz/vaults/0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1) `0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1`, from Hyperliquid's public API. **Value** = vault account value; **PnL** = all-time profit and loss in USD; **Commission** = share of depositor profits the vault leader takes.",
       "position": {
-        "row": 68,
+        "row": 60,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 3
+      }
+    },
+    {
+      "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer.\n\n**Largest payouts and live feed below.**",
+      "position": {
+        "row": 71,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -174,18 +174,9 @@
       }
     },
     {
-      "query": "traders_daily",
-      "position": {
-        "row": 49,
-        "col": 0,
-        "size_x": 6,
-        "size_y": 8
-      }
-    },
-    {
       "query": "tile_buyback_received",
       "position": {
-        "row": 60,
+        "row": 52,
         "col": 0,
         "size_x": 3,
         "size_y": 4
@@ -194,7 +185,7 @@
     {
       "query": "tile_buyback_deployed_usd",
       "position": {
-        "row": 60,
+        "row": 52,
         "col": 3,
         "size_x": 3,
         "size_y": 4
@@ -203,34 +194,16 @@
     {
       "query": "buyback",
       "position": {
-        "row": 64,
+        "row": 56,
         "col": 0,
         "size_x": 6,
         "size_y": 4
       }
     },
     {
-      "query": "top_payouts",
-      "position": {
-        "row": 82,
-        "col": 0,
-        "size_x": 6,
-        "size_y": 8
-      }
-    },
-    {
-      "query": "last_payouts",
-      "position": {
-        "row": 90,
-        "col": 0,
-        "size_x": 6,
-        "size_y": 8
-      }
-    },
-    {
       "query": "tile_hl_value",
       "position": {
-        "row": 71,
+        "row": 63,
         "col": 0,
         "size_x": 2,
         "size_y": 4
@@ -239,7 +212,7 @@
     {
       "query": "tile_hl_pnl",
       "position": {
-        "row": 71,
+        "row": 63,
         "col": 2,
         "size_x": 2,
         "size_y": 4
@@ -248,7 +221,7 @@
     {
       "query": "tile_hl_commission",
       "position": {
-        "row": 71,
+        "row": 63,
         "col": 4,
         "size_x": 2,
         "size_y": 4
@@ -257,10 +230,28 @@
     {
       "query": "hl_vault",
       "position": {
-        "row": 75,
+        "row": 67,
         "col": 0,
         "size_x": 6,
         "size_y": 4
+      }
+    },
+    {
+      "query": "top_payouts",
+      "position": {
+        "row": 74,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 8
+      }
+    },
+    {
+      "query": "last_payouts",
+      "position": {
+        "row": 82,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 8
       }
     }
   ]
