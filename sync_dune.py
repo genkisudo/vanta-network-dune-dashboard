@@ -608,6 +608,93 @@ def rebuild_history(folder):
     return replace_table(HISTORY_TABLE, HISTORY_DESC, HISTORY_SCHEMA, rows), len(rows)
 
 
+# ---------------- sanity checks vs the last good run (before any Dune clear) ----------------
+# The emptiness check only catches empty/zero data. These catch plausible-looking but wrong data. The baseline is the
+# last fully successful run's headline numbers, kept in state/ (restored with the burns cache in CI).
+BASELINE = os.path.join(HERE, "state", "last_good.json")
+SANITY_TOL_USD = 1.0         # rounding slack for USD totals that must never go down
+SANITY_MAX_ROW_DROP = 0.01   # append-only feeds may lose at most 1% of rows (re-indexing), never more
+SANITY_MAX_MOVE = 0.60       # balances and prices: abort on a day-on-day move larger than ±60%
+SANITY_LEDGER_TOL = 0.05     # on-chain CSV rows vs verify.json verifiable_rewards (equal on 2026-11-28: 353 / 353)
+GROW_COUNTS = ("payout_rows", "traders_paid")                 # ledgers: never go down
+GROW_USD = ("onchain_paid_usd", "paid_to_date_usd")
+APPEND_ROWS = ("burns_rows", "outflows_rows", "buyback_rows", "pool_history_rows")
+MOVES = ("reserve_alpha", "treasury_tao", "alpha_price_tao", "tao_usd")
+
+
+def baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales):
+    """Headline counts and totals of this run (no rows). None = not available this run (not checked, not saved)."""
+    t, r, e = totals[0], reserve[0], (eval_sales[2][0] if eval_sales else {})
+    return {
+        "payout_rows": len(payouts), "onchain_paid_usd": sum(p.get("amount_usd") or 0 for p in payouts),
+        "paid_to_date_usd": t.get("paid_to_date_usd"), "traders_paid": t.get("traders_paid"),
+        "verifiable_rewards": t.get("verifiable_rewards"),
+        "burns_rows": len(burns), "outflows_rows": len(outflows), "buyback_rows": len(buyback), "pool_history_rows": len(hist),
+        "reserve_alpha": r.get("alpha_balance"), "treasury_tao": treasury[0].get("total_tao"),
+        "alpha_price_tao": snap[0].get("alpha_price_tao") if snap else None, "tao_usd": r.get("tao_usd"),
+        "eval_net_usd": e.get("net_usd"), "eval_sales": e.get("sales"),
+    }
+
+
+def sanity_check(cur, last):
+    """Reasons to refuse this run (empty = fine). Cross-source checks always run; day-on-day ones need a baseline."""
+    bad = []
+    v, n = cur.get("verifiable_rewards"), cur["payout_rows"]
+    if v and abs(n - v) > SANITY_LEDGER_TOL * v:
+        bad.append(f"payouts.csv has {n} on-chain rows but verify.json says {v} verifiable payouts")
+    if cur.get("paid_to_date_usd") and cur["onchain_paid_usd"] > cur["paid_to_date_usd"] + SANITY_TOL_USD:
+        bad.append(f"on-chain payouts ${cur['onchain_paid_usd']:,.0f} exceed the all-rails total ${cur['paid_to_date_usd']:,.0f}")
+    if not last:
+        return bad
+    both = [k for k in (*GROW_COUNTS, *GROW_USD, *APPEND_ROWS, *MOVES) if cur.get(k) is not None and last.get(k) is not None]
+    for k in both:
+        c, p = cur[k], last[k]
+        if (k in GROW_COUNTS and c < p) or (k in GROW_USD and c < p - SANITY_TOL_USD):
+            bad.append(f"{k} went down: {p:,} -> {c:,} (a ledger only grows)")
+        elif k in APPEND_ROWS and c < p * (1 - SANITY_MAX_ROW_DROP):
+            bad.append(f"{k} dropped more than {SANITY_MAX_ROW_DROP:.0%}: {p:,} -> {c:,}")
+        elif k in MOVES and p and abs(c / p - 1) > SANITY_MAX_MOVE:
+            bad.append(f"{k} moved {c / p - 1:+.0%} since the last good run ({p:,.6g} -> {c:,.6g})")
+    return bad
+
+
+def eval_sales_check(eval_sales, last):
+    """Reasons to skip only the eval-sales tables (optional, self-reported): daily rows must add up to the total,
+    and the lifetime total and sale count must not go down."""
+    daily, _, totals = eval_sales
+    t, bad = totals[0], []
+    s = sum(r.get("usd") or 0 for r in daily)
+    if abs(s - (t.get("net_usd") or 0)) > SANITY_TOL_USD:
+        bad.append(f"daily eval sales sum to ${s:,.2f}, not the total ${t.get('net_usd') or 0:,.2f}")
+    for k, c in (("eval_net_usd", t.get("net_usd")), ("eval_sales", t.get("sales"))):
+        p = (last or {}).get(k)
+        if c is not None and p is not None and c < p - SANITY_TOL_USD:
+            bad.append(f"{k} went down: {p:,} -> {c:,}")
+    return bad
+
+
+def load_baseline():
+    try:
+        with open(BASELINE) as f:
+            return json.load(f)
+    except FileNotFoundError:
+        log.warning("sanity: no baseline at %s (first run or cache miss); day-on-day checks skipped", BASELINE)
+    except (OSError, ValueError) as e:
+        log.warning("sanity: unreadable baseline (%s); day-on-day checks skipped", e)
+    return None
+
+
+def save_baseline(last, cur):
+    """After a fully successful run. Fields missing this run (None, e.g. eval sales skipped) keep the last value."""
+    row = {**(last or {}), **{k: v for k, v in cur.items() if v is not None},
+           "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
+    os.makedirs(os.path.dirname(BASELINE), exist_ok=True)
+    tmp = BASELINE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(row, f)
+    os.replace(tmp, BASELINE)
+
+
 T, D, V, I, B = "timestamp", "double", "varchar", "bigint", "integer"
 
 
@@ -713,6 +800,21 @@ def main():
         if not hist or not burns or not payouts or not outflows or not reserve[0]["alpha_balance"] or not buyback or not treasury[0]["total_tao"] \
                 or not totals[0]["paid_to_date_usd"]:
             raise RuntimeError("empty dataset from Taostats; refusing to clear Dune tables")
+        override = os.environ.get("SANITY_OVERRIDE") == "1"  # deliberate manual run after a real, large change
+        last = load_baseline()
+        cur = baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales)
+        if eval_sales and (bad := eval_sales_check(eval_sales, last)):
+            log.warning("sanity: %s", "; ".join(bad))
+            if not override:
+                write_step_summary("; ".join(bad), heading="Evaluation sales tables skipped (sanity check)", table="vanta_eval_sales_*")
+                eval_sales, cur["eval_net_usd"], cur["eval_sales"] = None, None, None  # baseline keeps the last good values
+        if bad := sanity_check(cur, last):
+            msg = "; ".join(bad)
+            if not override:
+                write_step_summary(msg + ". Set SANITY_OVERRIDE=1 for one manual run if the change is real.",
+                                   heading="Sync aborted: sanity check failed", table="all tables")
+                raise RuntimeError(f"sanity check failed, refusing to clear Dune tables: {msg}")
+            log.warning("sanity: SANITY_OVERRIDE=1, continuing despite: %s", msg)
         names = [
             replace_table("taostats_sn8_snapshot", "SN8 Vanta latest pool + 24h market (Taostats). TAO units.", SNAP_SCHEMA, snap),
             replace_table("taostats_sn8_pool_history", "SN8 Vanta daily alpha pool snapshots (Taostats). TAO/alpha units.", POOL_SCHEMA, hist),
@@ -740,6 +842,7 @@ def main():
                 ("vanta_eval_sales_by_size", f"Vanta evaluation sales by account size, lifetime (size_usd NULL = no size given by Vanta). {src}.", EVAL_SIZE_SCHEMA, by_size),
                 ("vanta_eval_sales_totals", f"Vanta evaluation sales lifetime totals (net USD). {src}.", EVAL_TOTALS_SCHEMA, etotals),
             ])
+        save_baseline(last, cur)  # only after a successful run, so an aborted run never moves the baseline
     except Exception as e:
         log.exception("sync FAILED: %s", e)
         return 1

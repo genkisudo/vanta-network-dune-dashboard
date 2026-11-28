@@ -15,6 +15,7 @@ _TMP_RAW = tempfile.mkdtemp()
 def setUpModule():
     # main() turns raw saving on; never let tests write into the real raw_out/ (2026-11-24: test CSVs landed in GCS)
     s.RAW_OUT = _TMP_RAW
+    s.BASELINE = os.path.join(_TMP_RAW, "last_good.json")  # never read or write the real state/last_good.json
 
 
 def tearDownModule():
@@ -25,6 +26,7 @@ def tearDownModule():
 class _Base(unittest.TestCase):
     def setUp(self):
         self.addCleanup(s._raw.update, {"dir": None, "n": 0, "run": None})  # raw saving off again after every test
+        self.addCleanup(lambda: os.path.exists(s.BASELINE) and os.remove(s.BASELINE))  # no baseline leaks between tests
 
 R = s.RESERVE
 TRADER = "5TraderTraderTraderTraderTraderTraderTraderTrad"
@@ -436,7 +438,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
-                mock.patch.object(s, "fetch_eval_sales", return_value=([{"day": "d"}], [{"size_usd": 1}], [{"net_usd": 1.0}])), \
+                mock.patch.object(s, "fetch_eval_sales", return_value=([{"day": "d", "usd": 1.0}], [{"size_usd": 1}], [{"net_usd": 1.0}])), \
                 mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
             self.assertEqual(s.main(), 0)
         self.assertEqual(rep.call_count, 12)
@@ -772,3 +774,120 @@ class RunName(_Base):
         s.raw_save("taostats", "https://x/v1/price", {}, {"data": []})
         with s.gzip.open(os.path.join(d, os.listdir(d)[0]), "rt") as fh:
             self.assertEqual(json.load(fh)["run"], "20261124T000000Z_gh1-1")
+
+
+class Sanity(_Base):
+    """Day-on-day and cross-source checks that run before any Dune clear."""
+    GOOD = {"payout_rows": 353, "onchain_paid_usd": 1_002_961.0, "paid_to_date_usd": 1_220_582.0, "traders_paid": 175,
+            "verifiable_rewards": 353, "burns_rows": 4612, "outflows_rows": 427, "buyback_rows": 177,
+            "pool_history_rows": 651, "reserve_alpha": 29_337.9, "treasury_tao": 39_389.0, "alpha_price_tao": 0.037,
+            "tao_usd": 184.0, "eval_net_usd": 596_512.74, "eval_sales": 2462}
+
+    def cur(self, **kw):
+        return {**self.GOOD, **kw}
+
+    def test_same_or_growing_numbers_pass(self):
+        self.assertEqual(s.sanity_check(self.cur(), self.GOOD), [])
+        self.assertEqual(s.sanity_check(self.cur(payout_rows=354, verifiable_rewards=354, burns_rows=4700,
+                                                 reserve_alpha=20_000.0, tao_usd=250.0), self.GOOD), [])
+
+    def test_ledger_going_down_fails(self):
+        for k, v in (("payout_rows", 352), ("traders_paid", 174), ("onchain_paid_usd", 1_002_950.0),
+                     ("paid_to_date_usd", 1_000_000.0)):
+            with self.subTest(k):
+                kw = {k: v, "verifiable_rewards": 352} if k == "payout_rows" else {k: v}
+                self.assertTrue(any(k in r and "went down" in r for r in s.sanity_check(self.cur(**kw), self.GOOD)))
+
+    def test_usd_rounding_is_tolerated(self):
+        self.assertEqual(s.sanity_check(self.cur(onchain_paid_usd=1_002_960.5), self.GOOD), [])
+
+    def test_append_feed_drop(self):
+        self.assertEqual(s.sanity_check(self.cur(burns_rows=4570), self.GOOD), [])  # -0.9%: re-indexing
+        bad = s.sanity_check(self.cur(burns_rows=4500, outflows_rows=0), self.GOOD)
+        self.assertEqual(len(bad), 2)
+        self.assertIn("burns_rows dropped", bad[0])
+
+    def test_big_moves_fail(self):
+        for k, f in (("reserve_alpha", 0.3), ("treasury_tao", 1.7), ("alpha_price_tao", 1000), ("tao_usd", 0.001)):
+            with self.subTest(k):
+                bad = s.sanity_check(self.cur(**{k: self.GOOD[k] * f}), self.GOOD)
+                self.assertTrue(bad and k in bad[0] and "moved" in bad[0], bad)
+
+    def test_cross_source_checks_run_without_baseline(self):
+        self.assertEqual(s.sanity_check(self.cur(), None), [])
+        self.assertIn("verifiable", s.sanity_check(self.cur(payout_rows=200), None)[0])  # truncated CSV
+        self.assertIn("exceed", s.sanity_check(self.cur(onchain_paid_usd=2_000_000.0), None)[0])
+
+    def test_missing_values_are_not_checked(self):
+        self.assertEqual(s.sanity_check(self.cur(traders_paid=None, tao_usd=None, verifiable_rewards=None),
+                                        {**self.GOOD, "alpha_price_tao": None}), [])
+
+    def test_eval_sales_check(self):
+        ok = ([{"usd": 596_000.0}, {"usd": 512.74}], [], [{"net_usd": 596_512.74, "sales": 2462}])
+        self.assertEqual(s.eval_sales_check(ok, self.GOOD), [])
+        self.assertEqual(s.eval_sales_check(ok, None), [])
+        off = ([{"usd": 1.0}], [], [{"net_usd": 596_512.74, "sales": 2462}])
+        self.assertIn("sum to", s.eval_sales_check(off, None)[0])
+        down = ([{"usd": 500_000.0}], [], [{"net_usd": 500_000.0, "sales": 2000}])
+        self.assertEqual(len(s.eval_sales_check(down, self.GOOD)), 2)
+
+    def test_baseline_roundtrip_keeps_last_values_for_skipped_fields(self):
+        self.assertIsNone(s.load_baseline())  # missing file: checks skipped, no error
+        s.save_baseline(self.GOOD, self.cur(payout_rows=360, eval_net_usd=None, eval_sales=None))
+        b = s.load_baseline()
+        self.assertEqual((b["payout_rows"], b["eval_net_usd"]), (360, 596_512.74))
+        self.assertIn("saved_at", b)
+        with open(s.BASELINE, "w") as f:
+            f.write("{not json")
+        self.assertIsNone(s.load_baseline())
+
+
+class SanityMain(_Base):
+    """main(): a failed check never touches Dune; a good run writes the baseline; the override continues."""
+    ROWS = [{"ts": "t", "block_number": 1}]
+
+    def run_main(self, env=None, payouts=None, eval_sales=None):
+        rows = self.ROWS
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k", **(env or {})}), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "fetch_snapshot", return_value=[{"alpha_price_tao": 0.04}]), \
+                mock.patch.object(s, "fetch_pool_history", return_value=rows), \
+                mock.patch.object(s, "fetch_burns", return_value=rows), \
+                mock.patch.object(s, "fetch_vanta_payouts", return_value=payouts or [{"amount_usd": 1.0, "ts": "t"}]), \
+                mock.patch.object(s, "fetch_payout_totals", return_value=[{"paid_to_date_usd": 10.0}]), \
+                mock.patch.object(s, "fetch_outflows", return_value=rows), \
+                mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
+                mock.patch.object(s, "fetch_buyback", return_value=rows), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
+                mock.patch.object(s, "fetch_hl_vault", return_value=None), \
+                mock.patch.object(s, "fetch_eval_sales", return_value=eval_sales), \
+                mock.patch.object(s, "append_history"), \
+                mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
+            return s.main(), rep
+
+    def test_good_run_writes_baseline_then_shrunk_ledger_aborts_before_dune(self):
+        code, _ = self.run_main()
+        self.assertEqual(code, 0)
+        self.assertEqual(s.load_baseline()["payout_rows"], 1)
+        two = [{"amount_usd": 1.0, "ts": "t"}, {"amount_usd": 2.0, "ts": "u"}]
+        self.assertEqual(self.run_main(payouts=two)[0], 0)
+        code, rep = self.run_main()  # 2 -> 1 payout rows
+        self.assertEqual(code, 1)
+        rep.assert_not_called()
+        self.assertEqual(s.load_baseline()["payout_rows"], 2)  # an aborted run never moves the baseline
+
+    def test_override_continues_and_resets_baseline(self):
+        self.run_main(payouts=[{"amount_usd": 1.0, "ts": "t"}, {"amount_usd": 2.0, "ts": "u"}])
+        code, rep = self.run_main(env={"SANITY_OVERRIDE": "1"})
+        self.assertEqual(code, 0)
+        self.assertEqual(rep.call_count, 9)
+        self.assertEqual(s.load_baseline()["payout_rows"], 1)
+
+    def test_bad_eval_sales_skip_only_their_tables(self):
+        bad = ([{"day": "d", "usd": 1.0}], [{"size_usd": 1}], [{"net_usd": 5.0, "sales": 1}])
+        code, rep = self.run_main(eval_sales=bad)
+        self.assertEqual(code, 0)
+        self.assertEqual(rep.call_count, 9)
+        self.assertNotIn("vanta_eval_sales_totals", [c.args[0] for c in rep.call_args_list])
+        self.assertNotIn("eval_net_usd", s.load_baseline())
