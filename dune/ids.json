@@ -59,5 +59,18 @@
   "traders_daily": {
     "query_id": 9207145,
     "viz_id": 13261585
+  },
+  "hl_vault": {
+    "query_id": 9207174,
+    "viz_id": 13261611
+  },
+  "tile_hl_value": {
+    "viz_id": 13261612
+  },
+  "tile_hl_pnl": {
+    "viz_id": 13261613
+  },
+  "tile_hl_commission": {
+    "viz_id": 13261614
   }
 }
