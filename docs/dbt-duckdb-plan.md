@@ -137,6 +137,8 @@ Then thin out `dune/kpis.sql` to read the `kpis_payouts` mart plus the Base USDC
 ### 7. Later (not part of this plan)
 BigQuery external tables over the same GCS prefix. Prefect was dropped on 2026-11-28 (Cloud Scheduler + GitHub Actions cover scheduling; see AGENTS.md).
 
+**BigQuery as a learning track, without risk:** add BigQuery *next to* DuckDB, not instead of it (a second dbt target over external tables on the same GCS prefix). Production keeps running on DuckDB while the BigQuery marts are built, and the shadow comparison (`dbt/scripts/shadow_compare.py`) tells you when BigQuery gives identical results (14/14 tables). Only then consider moving a table over.
+
 ## Cost
 | Step | Dune calls | Extra source API calls |
 |---|---|---|
