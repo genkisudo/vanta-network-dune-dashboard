@@ -45,7 +45,7 @@ QUERIES = [  # (key, query name, viz name, viz options)
         hidden=("first_payout", "bank_payouts", "paying_since", "reserve_sn8_usd", "alpha_price_tao", "tao_usd"))),
     ("network", "Vanta network: traders + 30-day volume", "Network: traders & 30-day volume", cols(
         ("total_traders", "Total traders (incl. eliminated)"), ("funded_traders", "Funded traders (ever, incl. eliminated)"),
-        ("volume_30d_usd_bn", "30-day trading volume ($ billions, USD notional)"),
+        ("volume_30d_usd_bn", "30-day notional volume ($ billions)"),
         ("volume_window_start", "Volume from (UTC)"), ("volume_window_end", "Volume to (UTC)"),
         ("synced_at", "Synced (UTC)"), hidden=("volume_30d_usd", "data_lag_hours"))),
     ("buyback", "Vanta buyback wallet: received + deployed", "Buyback wallet", cols(
@@ -128,8 +128,8 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
     ("tile_traders", "network", "Total traders", counter("total_traders", "Incl. eliminated")),
     ("tile_funded", "network", "Funded traders",
      counter("funded_traders", "Ever funded, incl. eliminated")),
-    ("tile_volume", "network", "30-day trading volume",
-     dict(counter("volume_30d_usd_bn", "USD notional, ~24 h delay", "$"), stringDecimal=2,
+    ("tile_volume", "network", "30-day notional volume",
+     dict(counter("volume_30d_usd_bn", "All orders, ~24 h delay", "$"), stringDecimal=2,
           stringSuffix="B")),
 ]
 
