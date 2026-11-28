@@ -113,7 +113,7 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `sync_dune.py` — the sync script (only code that matters).
 - `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`, `dashboard.json` (layout and text widgets). `dune/howtodune.md` is Dune's "Writing Efficient Queries" guide (docs.dune.com): use partition filters (`block_date`, `blockchain`) on big tables such as `tokens.transfers`, as `kpis.sql` does.
 - `test_publish.py` — offline tests for `dune/publish.py`.
-- `dbt/` — medallion models on DuckDB (**dbt Core 1.12 + dbt-duckdb, never dbt Fusion 2.x**; run via `dbt/dbt.sh`). Skeleton, bronze sources and 12 silver `stg_*` models with tests (steps 2–3 of `docs/dbt-duckdb-plan.md`); not used by the sync or CI yet. See `dbt/README.md`.
+- `dbt/` — medallion models on DuckDB (**dbt Core 1.12 + dbt-duckdb, never dbt Fusion 2.x**; run via `dbt/dbt.sh`). Skeleton, bronze sources and 12 silver `stg_*` models with tests, source freshness checks (`dbt/dbt.sh source freshness`: warn 30 h, error 54 h) (steps 2–3 of `docs/dbt-duckdb-plan.md`); not used by the sync or CI yet. See `dbt/README.md`.
 - `docs/metrics.md` — metric definitions, the single source of truth for every dashboard number (incl. planned "Funded traders"). Update it first when a definition changes.
 - `docs/validator_api.md` — Vanta validator REST API field notes (probed 2026-11-21): endpoints, errors, sizes, freshness, matches with Vanta's metrics page.
 - `docs/append-snapshot-history.md` — original plan for the daily history (implemented 2026-11-24 as `vanta_daily_history`); ledgers keep full replace.

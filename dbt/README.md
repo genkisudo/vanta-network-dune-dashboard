@@ -22,6 +22,7 @@ dbt/dbt.sh debug             # profile + DuckDB connection
 ## Build and inspect
 ```bash
 dbt/dbt.sh build                       # silver views + tests in dbt/dev.duckdb
+dbt/dbt.sh source freshness            # bronze age: warn > 30 h, error > 54 h (needs a recent pull_bronze.sh)
 cd dbt && duckdb -readonly dev.duckdb -c "select * from silver.stg_taostats__price"
 ```
 Run queries from `dbt/`: the views read bronze through relative paths (`data/bronze/...`). The `duckdb` CLI must be
