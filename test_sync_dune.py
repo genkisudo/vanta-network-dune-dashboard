@@ -1,4 +1,4 @@
-"""Offline tests for sync_dune.py (no network, no real sleeps). Run: python3 -m unittest -v test_sync_dune"""
+"""Offline tests for sync_dune.py (no network, no real sleeps). Run: uv run python -m unittest -v test_sync_dune"""
 import json
 import os
 import shutil

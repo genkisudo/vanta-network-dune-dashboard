@@ -4,7 +4,7 @@ Reads shadow_out/<table>.ndjson (written by replace_table(), byte-identical to t
 the dbt DuckDB file. Compares column names, row counts and every row (as a multiset; numbers to 9 significant
 digits, timestamps to the second). `synced_at` is skipped: it's the fetch time, a few seconds apart.
 Writes a Markdown report to stdout and to $GITHUB_STEP_SUMMARY. Warn-only: exit 0 unless --strict.
-No network, no Dune. Usage: python dbt/scripts/shadow_compare.py --db dbt/prod.duckdb --shadow shadow_out
+No network, no Dune. Usage: uv run python dbt/scripts/shadow_compare.py --db dbt/prod.duckdb --shadow shadow_out
 """
 import argparse, datetime as dt, json, os, sys
 from collections import Counter

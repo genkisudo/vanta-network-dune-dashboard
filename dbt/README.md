@@ -3,7 +3,7 @@
 Plan and rules: [docs/dbt-duckdb-plan.md](../docs/dbt-duckdb-plan.md). Steps 2 (skeleton) and 3 (silver staging models) are done; gold marts are step 4.
 
 **Engine: dbt Core 1.12 + dbt-duckdb, never dbt Fusion 2.x.** Fusion has no DuckDB adapter, and a `dbt` 2.x may be on
-your PATH. Always go through `dbt/dbt.sh`, which calls `.venv/bin/dbt`.
+your PATH. Always go through `dbt/dbt.sh`, which calls `.venv/bin/dbt` (the uv-built `.venv`; run `uv sync` first).
 
 ## Setup (once)
 ```bash

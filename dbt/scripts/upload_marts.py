@@ -7,7 +7,7 @@ Runs in CI after the sync and the shadow comparison (both on the same machine). 
   warning in the job summary, so a dbt problem never costs a day of data;
 - otherwise -> the mart rows, uploaded with sync_dune.replace_table() (same schema, description, change detection).
 Exit 1 if an upload fails, so the job shows it. Usage (repo root):
-    DBT_TABLES=treasury_reserve python dbt/scripts/upload_marts.py --db dbt/prod.duckdb --shadow shadow_out
+    DBT_TABLES=treasury_reserve uv run python dbt/scripts/upload_marts.py --db dbt/prod.duckdb --shadow shadow_out
 """
 import argparse, datetime as dt, decimal, json, logging, os, sys
 
