@@ -7,7 +7,7 @@ your PATH. Always go through `dbt/dbt.sh`, which calls `.venv/bin/dbt`.
 
 ## Setup (once)
 ```bash
-uv venv -p python3.12 .venv && uv pip install -p .venv -r dbt/requirements.txt   # from the repo root
+uv sync                      # from the repo root: .venv from uv.lock (dbt is in the `dbt` dependency group)
 dbt/scripts/pull_bronze.sh   # read-only copy of gs://vanta-dune-history-raw/vanta into dbt/data/bronze/
 dbt/dbt.sh debug             # profile + DuckDB connection
 ```

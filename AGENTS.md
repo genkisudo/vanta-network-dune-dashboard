@@ -18,8 +18,8 @@ python3 sync_dune.py --full   # ignore the local burns cache and backfill everyt
 python3 sync_dune.py --no-dune  # fetch + checks + shadow_out/ only: 0 Dune calls, no history row, no baseline update
 ```
 Optional env: `DUNE_NAMESPACE` (default `blockchain_explorators`), `DUNE_PRIVATE` (default `0`). Both are read after `.env` is loaded, so `.env` overrides the shell.
-Dependencies: `pip install -r requirements.txt` (`requests` and its deps, pinned 2026-11-28 to the set CI installed; bump on purpose). The dbt toolchain is pinned separately in `dbt/requirements.txt`.
-Tests (offline, mocked, <1 s): `python3 -m unittest -v test_sync_dune test_publish test_upload_marts`. They cover unit conversion, the payout and outflow filters, verify.json retries, reserve sums, rate-limit spacing and 429 retries, the empty-data safety check, and the validator table (trader count, 30-day volume window, skip on missing key / API failure / empty or stale data). Exit codes: 0 ok, 1 sync failed, 2 missing env var.
+Dependencies: **uv** (since 2026-11-28). `pyproject.toml` lists them (`requests`; group `dbt`: dbt-core, dbt-duckdb, duckdb; group `dev`: ruff), `uv.lock` pins every package exactly, `.python-version` = 3.12. `uv sync` builds `.venv` (all groups by default), run anything with `uv run python …`. Change a version on purpose: `uv add 'pkg>=x'` or `uv lock --upgrade-package pkg`, then commit `uv.lock`. CI runs `uv sync --locked`, which fails if the lockfile is out of date.
+Tests (offline, mocked, <1 s): `uv run python -m unittest -v test_sync_dune test_publish test_upload_marts`. They cover unit conversion, the payout and outflow filters, verify.json retries, reserve sums, rate-limit spacing and 429 retries, the empty-data safety check, and the validator table (trader count, 30-day volume window, skip on missing key / API failure / empty or stale data). Exit codes: 0 ok, 1 sync failed, 2 missing env var.
 
 ## Output tables (Dune)
 Each run **fully replaces** every table (create-if-missing → clear → insert NDJSON), so reruns never duplicate rows.

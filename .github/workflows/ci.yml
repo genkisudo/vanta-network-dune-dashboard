@@ -20,14 +20,14 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: astral-sh/setup-uv@v10.4.0   # Python 3.12 from .python-version, packages from uv.lock
         with:
-          python-version: "3.12"
-      - run: pip install -r requirements.txt ruff==0.15.1
+          enable-cache: true
+      - run: uv sync --locked --no-group dbt   # --locked: fail if uv.lock is out of date with pyproject.toml
       - name: Lint (ruff, errors only; rules in ruff.toml)
-        run: ruff check --output-format github .
+        run: uv run --no-sync ruff check --output-format github .
       - name: Tests (offline, mocked)
-        run: python -m unittest -v test_sync_dune test_publish test_upload_marts
+        run: uv run --no-sync python -m unittest -v test_sync_dune test_publish test_upload_marts
       - name: Dashboard publish dry run (0 Dune calls)
         # builds every query, viz, tile and the full dashboard layout without calling the dune CLI
-        run: python dune/publish.py --dry-run --viz --dashboard
+        run: uv run --no-sync python dune/publish.py --dry-run --viz --dashboard

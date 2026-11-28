@@ -13,7 +13,6 @@ scratch/
 # Raw API dumps / downloaded data (root level)
 /*.json
 /*.txt
-!/requirements.txt
 /*.html
 /new.md
 

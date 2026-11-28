@@ -39,7 +39,7 @@ person or a pre-prod Dune check is ever needed. Settings come from `profiles.yml
   (checked into `dbt/fixtures/`, no PII, no positions). A failing test blocks the merge.
 - **Documentation:** every model and column described in `schema.yml`; `dbt docs generate` gives the lineage
   (bronze → silver → gold → Dune table). AGENTS.md stays the entry point and links here; update both when behaviour changes.
-- **Pinned dependencies:** `requirements.txt` with exact versions (`requests`, `dbt-core`, `dbt-duckdb`, `duckdb`).
+- **Pinned dependencies:** uv, `pyproject.toml` + `uv.lock` (since 2026-11-28; exact versions of `requests`, `dbt-core`, `dbt-duckdb`, `duckdb` and everything they pull in).
 - **Data contracts:** dbt model contracts (`contract: enforced`) on gold models so a renamed or retyped column fails the
   build before it reaches Dune.
 - **Secrets:** only in `.env` / GitHub secrets, never in dbt files or logs.
@@ -93,7 +93,7 @@ check the GCS copy and the size per day.
 dbt Core 1.12.7 + dbt-duckdb 1.11.1 + duckdb 2.0.1 (not dbt Fusion: no DuckDB adapter). Bronze sources use
 `read_json_objects` (one untyped `json` column per file), because a typed `columns={...}` clashes with dbt-duckdb's
 `{name}` placeholders in `external_location`. Original plan:
-`dbt/` folder with `dbt-duckdb`, pinned in `requirements.txt` (also pin `requests`). Sources = local copy of the raw
+`dbt/` folder with `dbt-duckdb`, pinned (now in `uv.lock`). Sources = local copy of the raw
 prefix (`gcloud storage cp -r` or DuckDB's `httpfs` with the CI login). DuckDB file is a build artefact, not committed:
 it can always be rebuilt from GCS.
 

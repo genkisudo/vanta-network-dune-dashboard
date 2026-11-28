@@ -77,14 +77,14 @@ upload to Dune or run in CI yet, so it can't affect the dashboard. Plan, rules a
 ## Quick start
 
 ```bash
-pip install requests
+uv sync                         # .venv with Python 3.12 + every locked dependency (uv.lock): sync, dbt, ruff
 printf 'TAOSTATS_API_KEY=...\nDUNE_API_KEY=...\nVALIDATOR_API_KEY=...\n' > .env   # fill in your keys (validator key optional)
-python3 -m unittest -v test_sync_dune test_publish   # offline tests
-python3 sync_dune.py            # sync (about 3 min; Taostats free tier allows ~5 calls/min)
-python3 dune/publish.py --dry-run   # preview dashboard query updates (no API calls)
+uv run python -m unittest -v test_sync_dune test_publish test_upload_marts   # offline tests
+uv run python sync_dune.py --no-dune   # full run without touching Dune
+uv run python sync_dune.py      # sync (about 3 min; Taostats free tier allows ~5 calls/min)
+uv run python dune/publish.py --dry-run   # preview dashboard query updates (no API calls)
 
-# dbt (optional, local only; dbt Core, never dbt Fusion): see dbt/README.md
-uv venv -p python3.12 .venv && uv pip install -p .venv -r dbt/requirements.txt
+# dbt (local only; dbt Core, never dbt Fusion): see dbt/README.md
 dbt/scripts/pull_bronze.sh && dbt/dbt.sh build
 ```
 
@@ -161,6 +161,6 @@ flowchart LR
 1. **Chart the daily history.** Done: `vanta_daily_history` gets one row per daily run since 2026-11-24 (also in Cloud Storage). Still open: put `dune/history.sql` on the dashboard ("traders / volume / reserve over time") once a few days of rows exist.
 2. **Make skipped data easier to notice.** Done 2026-11-28: a failed run or any skipped table, sanity abort or shadow mismatch opens or comments on a "Sync alert" GitHub issue (GitHub mails you). Still open: "data as of" times on the dashboard from `synced_at` and `volume_window_end`, so stale numbers are obvious.
 3. **Add a monthly payouts bar chart.** The headline counters (total paid, reserve, traders) are already on the dashboard (PR #10). A monthly bar chart from `vanta_payouts` is still open. It's a few `publish.py` calls with no new data.
-4. ~~**Pin dependencies.**~~ Done 2026-11-28: `requirements.txt` (sync + CI) and `dbt/requirements.txt` (dbt toolchain) are both pinned.
+4. ~~**Pin dependencies.**~~ Done 2026-11-28: uv with `pyproject.toml` + `uv.lock` (every package, incl. dbt and ruff, at an exact version; CI uses `uv sync --locked`).
 5. ~~**Make the daily schedule reliable.**~~ Done 2026-11-28: Google Cloud Scheduler starts the workflow at 06:17 UTC (`workflow_dispatch`); GitHub's cron, which ran 9–12 h late, is only a backup and skips itself if a run already succeeded that day.
 6. **Finish the dbt move.** Gold marts for every Python-built table and a row-by-row shadow comparison in CI are done (2026-11-28; 14/14 tables identical on a live check). Still open: switch tables one by one after 7 matching daily runs ([plan](docs/dbt-duckdb-plan.md)). Prefect is no longer planned.

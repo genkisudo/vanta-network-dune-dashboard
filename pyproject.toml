@@ -1,0 +1,26 @@
+# Dependencies for the whole repo, managed with uv (https://docs.astral.sh/uv/). Exact versions live in uv.lock.
+#   uv sync                 # create/update .venv from uv.lock (all groups: sync + dbt + dev tools)
+#   uv run python sync_dune.py
+#   uv add <pkg> / uv lock --upgrade-package <pkg>   # change a version on purpose, then commit uv.lock
+[project]
+name = "vanta-dune-sync"
+version = "0.1.0"
+description = "Vanta (Bittensor SN8) -> Dune sync, dbt models and dashboard publisher"
+requires-python = "==3.12.*"
+dependencies = [
+    "requests>=2.34.2,<3",       # sync_dune.py, dune/publish.py
+]
+
+[dependency-groups]
+dbt = [                          # dbt/ (dbt Core, never dbt Fusion 2.x) + the shadow comparison / mart upload
+    "dbt-core>=1.12.7,<1.13",
+    "dbt-duckdb>=1.11.1,<1.12",
+    "duckdb>=2.0.1,<2.1",
+]
+dev = [
+    "ruff==0.15.1",
+]
+
+[tool.uv]
+package = false                  # a set of scripts, not an installable package
+default-groups = ["dbt", "dev"]  # `uv sync` / `uv run` install everything, so they never remove the dbt tools
