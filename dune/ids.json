@@ -79,5 +79,12 @@
   },
   "tile_eval_sales": {
     "viz_id": 13261707
+  },
+  "verify_payouts": {
+    "query_id": 9207337,
+    "viz_id": 13261790
+  },
+  "tile_verified": {
+    "viz_id": 13261791
   }
 }

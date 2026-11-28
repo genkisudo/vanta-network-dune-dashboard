@@ -46,7 +46,7 @@
       }
     },
     {
-      "text": "## Network\n---\nFrom the Vanta validator API. **Traders** include eliminated accounts. **Funded traders** = ever funded by passing an evaluation or buying Instant Funded, eliminated included. **30-day volume** is USD notional, with a ~24 h data delay.",
+      "text": "## Network\n---\nFrom the Vanta validator API. **Traders** include eliminated accounts. **Funded traders** = ever funded by passing an evaluation or buying Instant Funded, eliminated included. **Notional volume**: USD size of every order (open and close), leverage included. Not capital or profit. ~24 h delay.",
       "position": {
         "row": 58,
         "col": 0,
@@ -73,7 +73,7 @@
       }
     },
     {
-      "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer.\n\n**Largest payouts and live feed below.**",
+      "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer. Base USDC payouts are verified against on-chain transfers from Vanta's payout wallet (`0xdfbe…1ab3`).\n\n**Verification, largest payouts and live feed below.**",
       "position": {
         "row": 90,
         "col": 0,
@@ -273,9 +273,27 @@
       }
     },
     {
+      "position": {
+        "col": 0,
+        "row": 93,
+        "size_x": 6,
+        "size_y": 4
+      },
+      "query": "tile_verified"
+    },
+    {
+      "position": {
+        "col": 0,
+        "row": 97,
+        "size_x": 6,
+        "size_y": 3
+      },
+      "query": "verify_payouts"
+    },
+    {
       "query": "top_payouts",
       "position": {
-        "row": 93,
+        "row": 100,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -284,7 +302,7 @@
     {
       "query": "last_payouts",
       "position": {
-        "row": 101,
+        "row": 108,
         "col": 0,
         "size_x": 6,
         "size_y": 8
