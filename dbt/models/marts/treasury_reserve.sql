@@ -1,0 +1,27 @@
+-- Mirrors fetch_treasury(): treasury free TAO + alpha on every subnet (TAO value), newest run.
+with acct as (
+    select * from {{ ref('stg_taostats__accounts') }}
+    where address = '{{ var("treasury") }}' and run_id = {{ latest_run(ref('stg_taostats__accounts')) }}
+),
+alpha as (
+    select b.run_id,
+           sum(b.alpha_as_tao) filter (where b.netuid = {{ var("netuid") }}) as sn8_tao,
+           sum(b.alpha_as_tao) as all_tao
+    from {{ ref('stg_taostats__account_alpha_balances') }} b
+    join acct a on a.run_id = b.run_id and a.call_seq = b.call_seq
+    group by 1
+),
+price as (
+    select p.price_usd from {{ ref('stg_taostats__price') }} p join acct a on a.run_id = p.run_id
+    where p.asset = 'tao' and p.call_seq > a.call_seq
+    order by p.call_seq limit 1
+)
+select a.ts, a.block_number, a.address as wallet,
+       cast(a.free_tao as double) as free_tao,
+       cast(coalesce(al.sn8_tao, 0) as double) as sn8_alpha_tao,
+       cast(coalesce(al.all_tao, 0) - coalesce(al.sn8_tao, 0) as double) as other_alpha_tao,
+       cast(a.free_tao + coalesce(al.all_tao, 0) as double) as total_tao,
+       (select price_usd from price) as tao_usd,
+       cast(a.free_tao + coalesce(al.all_tao, 0) as double) * (select price_usd from price) as total_usd,
+       date_trunc('second', a.fetched_at) as synced_at
+from acct a left join alpha al on al.run_id = a.run_id

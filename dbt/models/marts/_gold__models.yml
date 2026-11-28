@@ -1,0 +1,114 @@
+version: 2
+# Gold: same names/columns as the Dune tables (*_SCHEMA in sync_dune.py), newest run only.
+# Contracts fail the build on a renamed or retyped column. Tests replace the in-script empty-data check.
+
+models:
+  - name: vanta_payouts
+    description: On-chain ledger payouts since payouts_since (mirrors fetch_vanta_payouts).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1}}
+      - unique: {column_name: "tx_hash || '|' || coalesce(subaccount_id, '') || '|' || cast(amount_usd as varchar) || '|' || cast(ts as varchar)"}
+    columns:
+      - {name: ts, data_type: timestamp, data_tests: [not_null]}
+      - {name: amount_usd, data_type: double, data_tests: [not_null]}
+      - {name: network, data_type: varchar}
+      - {name: asset, data_type: varchar}
+      - {name: tx_hash, data_type: varchar, data_tests: [not_null]}
+      - {name: explorer_url, data_type: varchar}
+      - {name: subaccount_id, data_type: varchar}
+      - {name: subaccount_url, data_type: varchar}
+
+  - name: vanta_payout_totals
+    description: verify.json lifetime totals over all rails, 1 row (mirrors fetch_payout_totals).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1, max: 1}}
+    columns:
+      - {name: paid_to_date_usd, data_type: double, data_tests: [not_null, positive]}
+      - {name: rewards, data_type: bigint}
+      - {name: verifiable_rewards, data_type: bigint}
+      - {name: crypto_rewards, data_type: bigint}
+      - {name: bank_rewards, data_type: bigint}
+      - {name: traders_paid, data_type: bigint}
+      - {name: paying_since, data_type: timestamp}
+      - {name: generated_at, data_type: timestamp}
+      - {name: synced_at, data_type: timestamp, data_tests: [not_null]}
+
+  - name: vanta_reserve_snapshot
+    description: Reserve SN8 alpha + free TAO in TAO and USD, 1 row (mirrors fetch_reserve).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1, max: 1}}
+    columns:
+      - {name: ts, data_type: timestamp, data_tests: [not_null]}
+      - {name: block_number, data_type: bigint, data_tests: [not_null]}
+      - {name: wallet, data_type: varchar}
+      - {name: alpha_balance, data_type: double, data_tests: [positive]}
+      - {name: alpha_value_tao, data_type: double}
+      - {name: alpha_price_tao, data_type: double}
+      - {name: free_tao, data_type: double}
+      - {name: total_tao, data_type: double}
+      - {name: tao_usd, data_type: double, data_tests: [not_null]}
+      - {name: total_usd, data_type: double}
+      - {name: synced_at, data_type: timestamp}
+
+  - name: treasury_reserve
+    description: Treasury wallet free TAO + alpha on all subnets, 1 row (mirrors fetch_treasury).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1, max: 1}}
+    columns:
+      - {name: ts, data_type: timestamp, data_tests: [not_null]}
+      - {name: block_number, data_type: bigint, data_tests: [not_null]}
+      - {name: wallet, data_type: varchar}
+      - {name: free_tao, data_type: double}
+      - {name: sn8_alpha_tao, data_type: double}
+      - {name: other_alpha_tao, data_type: double}
+      - {name: total_tao, data_type: double, data_tests: [positive]}
+      - {name: tao_usd, data_type: double, data_tests: [not_null]}
+      - {name: total_usd, data_type: double}
+      - {name: synced_at, data_type: timestamp}
+
+  - name: vanta_reserve_outflows
+    description: Reserve SN8 alpha transfers out, internal wallets excluded (mirrors fetch_outflows). Not trader payouts.
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1}}
+      - unique: {column_name: "extrinsic_id || hotkey"}
+    columns:
+      - {name: ts, data_type: timestamp, data_tests: [not_null]}
+      - {name: block_number, data_type: bigint, data_tests: [not_null]}
+      - {name: extrinsic_id, data_type: varchar}
+      - {name: recipient, data_type: varchar, data_tests: [not_null]}
+      - {name: hotkey, data_type: varchar}
+      - {name: alpha, data_type: double, data_tests: [not_null]}
+      - {name: tao_value, data_type: double}
+      - {name: usd_value, data_type: double}
+      - {name: alpha_price_tao, data_type: double}
+
+  - name: vanta_buyback_events
+    description: Every SN8 stake event of the buyback wallet with a direction (mirrors fetch_buyback).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1}}
+    columns:
+      - {name: ts, data_type: timestamp, data_tests: [not_null]}
+      - {name: block_number, data_type: bigint, data_tests: [not_null]}
+      - {name: extrinsic_id, data_type: varchar}
+      - name: direction
+        data_type: varchar
+        data_tests: [not_null, {accepted_values: {arguments: {values: [buy, sell, transfer_in, transfer_out]}}}]
+      - {name: counterparty, data_type: varchar}
+      - {name: hotkey, data_type: varchar}
+      - {name: alpha, data_type: double, data_tests: [not_null]}
+      - {name: tao_value, data_type: double}
+      - {name: usd_value, data_type: double}
+      - {name: alpha_price_tao, data_type: double}
+
+  - name: kpis_payouts
+    description: On-chain payout KPIs (the part of dune/kpis.sql that needs no Base data), 1 row. Exact median.
+    data_tests:
+      - row_count_between: {arguments: {min: 1, max: 1}}
+    columns:
+      - {name: payouts, data_tests: [positive]}
