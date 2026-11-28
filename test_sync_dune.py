@@ -660,6 +660,23 @@ class Network(_Base):
             self.assertEqual(g.call_count, 1)
 
 
+class OptionalUpload(_Base):
+    def test_skips_empty_and_survives_upload_error(self):
+        calls = []
+
+        def fake(name, desc, schema, rows):
+            calls.append(name)
+            if name == "bad":
+                raise RuntimeError("HTTP 429")
+            return "dune.ns." + name
+
+        with mock.patch.object(s, "replace_table", side_effect=fake), mock.patch.object(s, "write_step_summary") as w:
+            out = s.optional_upload("X", [("empty", "", [], []), ("bad", "", [], [{"a": 1}]), ("ok", "", [], [{"a": 1}])])
+        self.assertEqual(calls, ["bad", "ok"])  # empty table never cleared
+        self.assertEqual(out, ["dune.ns.ok"])
+        w.assert_called_once()
+
+
 if __name__ == "__main__":
     unittest.main()
 
