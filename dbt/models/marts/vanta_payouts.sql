@@ -2,6 +2,6 @@
 -- Silver already dedups on (tx_hash, subaccount_id, amount_usd, ts).
 select ts, amount_usd, network, asset, tx_hash, explorer_url, subaccount_id, subaccount_url
 from {{ ref('stg_vanta__payouts') }}
-where run_id = {{ latest_run(ref('stg_vanta__payouts')) }}
+where run_id = {{ latest_run() }}
   and status = 'onchain' and tx_hash is not null
   and ts >= cast('{{ var("payouts_since") }}' as timestamp)

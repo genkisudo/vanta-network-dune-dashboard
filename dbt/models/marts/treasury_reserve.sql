@@ -1,7 +1,7 @@
 -- Mirrors fetch_treasury(): treasury free TAO + alpha on every subnet (TAO value), newest run.
 with acct as (
     select * from {{ ref('stg_taostats__accounts') }}
-    where address = '{{ var("treasury") }}' and run_id = {{ latest_run(ref('stg_taostats__accounts')) }}
+    where address = '{{ var("treasury") }}' and run_id = {{ latest_run() }}
 ),
 alpha as (
     select b.run_id,

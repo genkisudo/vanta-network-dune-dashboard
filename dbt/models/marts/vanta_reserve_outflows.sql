@@ -3,7 +3,7 @@
 with ev as (
     select * from {{ ref('stg_taostats__stake_events') }}
     where queried_wallet = '{{ var("reserve") }}'
-      and run_id = {{ latest_run(ref('stg_taostats__stake_events')) }}
+      and run_id = {{ latest_run() }}
 )
 select ts, block_number, extrinsic_id, transfer_address as recipient, hotkey,
        cast(alpha as double) as alpha, cast(tao_value as double) as tao_value, usd_value, alpha_price_tao

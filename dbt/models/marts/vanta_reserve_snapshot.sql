@@ -2,7 +2,7 @@
 -- made right after the account call (next call_seq), newest run.
 with acct as (
     select * from {{ ref('stg_taostats__accounts') }}
-    where address = '{{ var("reserve") }}' and run_id = {{ latest_run(ref('stg_taostats__accounts')) }}
+    where address = '{{ var("reserve") }}' and run_id = {{ latest_run() }}
 ),
 alpha as (
     select b.run_id, sum(b.alpha) as alpha, sum(b.alpha_as_tao) as alpha_tao

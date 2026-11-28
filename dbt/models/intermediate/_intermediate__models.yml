@@ -1,0 +1,7 @@
+version: 2
+models:
+  - name: int_complete_runs
+    description: CI runs with complete raw files (last stake-event pages, both accounts priced, verify.json ok, payouts.csv). Gold reads the newest.
+    data_tests:
+      - row_count_between: {arguments: {min: 1}}
+      - unique: {arguments: {column_name: run_id}}
