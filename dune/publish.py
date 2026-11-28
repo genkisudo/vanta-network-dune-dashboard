@@ -35,7 +35,8 @@ def cols(*names, hidden=()):
 PAYOUT_COLS = cols(("ts", "Paid (UTC)"), ("amount_usd", "USD"), ("network", "Network"), ("asset", "Asset"),
                    ("subaccount_id", "Subaccount"), ("explorer_url", "Transaction"), ("status", "Status"))
 QUERIES = [  # (key, query name, viz name, viz options)
-    ("kpis", "Vanta payouts KPIs + reserve", "Payout KPIs & reserve", cols(
+    ("kpis", "Payouts", "Payouts",  # no "KPI" wording on the dashboard
+     cols(
         ("payouts", "Payouts"), ("subaccounts_paid", "Subaccounts paid"), ("total_usd", "On-chain paid (USD)"),
         ("paid_all_rails_usd", "All payouts incl. bank (USD, lifetime)"), ("payouts_all_rails", "Payouts incl. bank"),
         ("avg_usd", "Average (USD)"), ("median_usd", "Median (USD)"), ("largest_usd", "Largest (USD)"),
@@ -190,7 +191,7 @@ def main():
             sql = open(os.path.join(HERE, key + ".sql")).read()
             q = ids.setdefault(key, {})
             if q.get("query_id"):
-                dune("query", "update", str(q["query_id"]), "--sql", sql, dry=dry)
+                dune("query", "update", str(q["query_id"]), "--name", name, "--sql", sql, dry=dry)  # keeps the title in sync
                 print(f"updated query {key} #{q['query_id']}")
             else:
                 q["query_id"] = get_id(dune("query", "create", "--name", name, "--sql", sql, dry=dry), "query_id", "id")

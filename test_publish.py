@@ -67,7 +67,7 @@ class Publish(unittest.TestCase):
         self.run_main()
         created = {a[a.index("--name") + 1]: a[a.index("--type") + 1] for a in self.full if a[:2] == ("viz", "create")}
         self.assertEqual(created["Payouts per week (USD)"], "chart")
-        self.assertEqual(created["Payout KPIs & reserve"], "table")
+        self.assertEqual(created["Payouts"], "table")
 
     def test_new_tile_on_existing_query_rollout(self):
         """The funded-traders rollout on the live ids: `network --viz --dashboard` = 6 Dune calls."""
