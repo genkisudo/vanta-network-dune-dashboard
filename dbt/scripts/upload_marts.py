@@ -4,7 +4,8 @@ Runs in CI after the sync and the shadow comparison (both on the same machine). 
 - no shadow_out/<table>.ndjson  -> the sync didn't publish it this run (aborted, failed fetch, sanity skip): the
   Dune table is left untouched, exactly as for a Python-sourced table;
 - mart missing / unreadable / empty while Python had rows -> fall back to the Python rows (the shadow file), with a
-  warning in the job summary, so a dbt problem never costs a day of data;
+  warning in the job summary, so a dbt problem never costs a day of data; the same if the mart fails
+  sync_dune.sanity_check() against this run's Python rows (gate()), or with --python-rows (dbt build failed);
 - otherwise -> the mart rows, uploaded with sync_dune.replace_table() (same schema, description, change detection).
 Exit 1 if an upload fails, so the job shows it. Usage (repo root):
     DBT_TABLES=treasury_reserve uv run python dbt/scripts/upload_marts.py --db dbt/prod.duckdb --shadow shadow_out
@@ -52,7 +53,42 @@ def summary(text, level=logging.WARNING):
                 f.write(text + "\n\n")
 
 
-def upload(table, db, shadow_dir):
+def _one(*keys):
+    return lambda r: {k: r[0].get(c) for k, c in keys}
+
+
+# Headline numbers per table, in sync_dune.baseline_row() terms, so sync_dune.sanity_check() can judge a mart.
+HEADLINES = {
+    "vanta_payouts": lambda r: {"payout_rows": len(r), "onchain_paid_usd": sum(x.get("amount_usd") or 0 for x in r)},
+    "vanta_payout_totals": _one(("paid_to_date_usd",) * 2, ("traders_paid",) * 2, ("verifiable_rewards",) * 2),
+    "taostats_sn8_alpha_burns": lambda r: {"burns_rows": len(r)},
+    "vanta_reserve_outflows": lambda r: {"outflows_rows": len(r)},
+    "vanta_buyback_events": lambda r: {"buyback_rows": len(r)},
+    "taostats_sn8_pool_history": lambda r: {"pool_history_rows": len(r)},
+    "vanta_reserve_snapshot": _one(("reserve_alpha", "alpha_balance"), ("tao_usd",) * 2),
+    "treasury_reserve": _one(("treasury_tao", "total_tao")),
+    "taostats_sn8_snapshot": _one(("alpha_price_tao",) * 2),
+}
+
+
+def gate(table, mart_rows, shadow_dir):
+    """Reasons to refuse the mart (empty = fine): sanity_check() of the mart's headline numbers against this run's
+    Python rows, which already passed it (last_good.json has moved to this run by now, so it can't be the baseline)."""
+    if table not in HEADLINES or not mart_rows:
+        return []
+    py = {}
+    for t, f in HEADLINES.items():
+        p = os.path.join(shadow_dir, t + ".ndjson")
+        rows = read_shadow(p) if os.path.exists(p) else []
+        if rows:
+            py.update(f(rows))
+    cur = {**py, **HEADLINES[table](mart_rows)}
+    if "payout_rows" not in cur:  # cross-source checks need the payout ledger; without it, day-on-day rules only
+        cur.update(payout_rows=0, verifiable_rewards=None, paid_to_date_usd=None)
+    return s.sanity_check(cur, py)
+
+
+def upload(table, db, shadow_dir, python_only=False):
     """-> 'mart' | 'python' | 'skipped'. Raises if the Dune upload fails."""
     desc, schema = s.TABLES[table]
     path = os.path.join(shadow_dir, table + ".ndjson")
@@ -60,9 +96,14 @@ def upload(table, db, shadow_dir):
         log.info("%s: not published by the sync this run, left untouched on Dune", table)
         return "skipped"
     try:
+        if python_only:
+            raise RuntimeError("dbt build failed this run")
         rows, source = read_mart(db, table, schema), "mart"
         if not rows and read_shadow(path):
             raise RuntimeError("mart is empty but the sync had rows")
+        bad = gate(table, rows, shadow_dir)
+        if bad:
+            raise RuntimeError("sanity check vs the Python rows failed: " + "; ".join(bad))
     except Exception as e:
         summary(f"**{table}**: dbt mart unusable ({str(e).splitlines()[0][:200]}); uploaded the Python rows instead.")
         rows, source = read_shadow(path), "python"
@@ -76,6 +117,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", required=True)
     ap.add_argument("--shadow", required=True)
+    ap.add_argument("--python-rows", action="store_true", help="dbt build failed: upload the Python rows for every table")
     args = ap.parse_args()
     s.load_dotenv()
     try:
@@ -92,7 +134,7 @@ def main():
     done, failed = {}, []
     for t in sorted(tables):
         try:
-            done[t] = upload(t, args.db, args.shadow)
+            done[t] = upload(t, args.db, args.shadow, args.python_rows)
         except Exception as e:
             log.exception("%s: upload failed", t)
             summary(f"**{t}**: Dune upload failed ({e}). The table may be empty until the next run.")
