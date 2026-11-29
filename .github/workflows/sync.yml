@@ -54,6 +54,9 @@ jobs:
           enable-cache: true
       - run: uv sync --locked   # sync + dbt + dev groups into .venv (dbt is used by the shadow step)
       - name: Tests (offline)
+        env:   # blank, so the tests' mocked skips/aborts never reach alerts.md (false "Sync alert" #48) or the summary
+          ALERTS_FILE: ""
+          GITHUB_STEP_SUMMARY: ""
         run: uv run --no-sync python -m unittest -v test_sync_dune test_publish test_upload_marts
       - name: Restore state (burns cache, Dune upload hashes, sanity baseline)
         uses: actions/cache/restore@v4
