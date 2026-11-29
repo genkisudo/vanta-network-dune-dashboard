@@ -128,9 +128,17 @@ CI job after the sync: build dbt, then compare each mart with the rows the scrip
 (written locally as NDJSON, no Dune read). Check row counts, sums of USD/alpha, max ts. Differences warn in the job
 summary; they never fail the sync. Exit criterion: 7 consecutive daily runs with exact matches.
 
-### 6. Switch over, one table at a time — mechanism built 2026-11-28 (repo variable `DBT_TABLES`, `dbt/scripts/upload_marts.py`), not enabled yet
+### 6. Switch over, in a few groups — mechanism built 2026-11-28 (repo variable `DBT_TABLES`, `dbt/scripts/upload_marts.py`), not enabled yet
 Upload a table from its mart with the existing `replace_table()` (same calls, same credits). Start with a low-risk
-1-row table (`treasury_reserve`), end with `vanta_payouts`. Revert = point that table back at the Python fetcher.
+1-row table (`treasury_reserve`), then the other snapshot tables, and end with `vanta_payouts` and burns.
+Revert = remove the table from `DBT_TABLES`.
+**Sanity gate (2026-11-29, PR #50):** before each upload, `gate()` runs `sanity_check()` on the mart's headline
+numbers against this run's Python rows (9 tables; network, HL vault and eval sales only get the non-empty check).
+A failure, or a failed `dbt build` (marker `dbt_build_failed`), uploads the Python rows instead and raises an alert.
+It only catches big errors; small differences show only in the shadow comparison, after the upload.
+**Deleting the Python transforms is a separate later project:** the daily history row, the sanity baseline, the
+eval-sales day-on-day rule, the shadow files and the fallback all use the Python rows, so they must be rebuilt on
+the marts first.
 Then thin out `dune/kpis.sql` to read the `kpis_payouts` mart plus the Base USDC part: `publish.py kpis` (1 call) +
 `dune query run 9168090` (1 call).
 
@@ -144,7 +152,7 @@ BigQuery external tables over the same GCS prefix. Prefect was dropped on 2026-1
 | 6 | same as today per table; +2 for the `kpis.sql` update | 0 |
 
 ## Risks
-- **A mart computes a number differently** → caught by the shadow comparison before any switch.
+- **A mart computes a number differently** → caught by the shadow comparison before any switch; after a switch, big errors are blocked by the sanity gate (Python rows uploaded instead), small ones only alert.
 - **Column renamed or retyped** → breaks saved Dune queries. A schema test compares mart columns with `*_SCHEMA`.
 - **Burns gap** if the seed upload is skipped → burns table would shrink to ~2 h. The row-count test (≥ the last uploaded count) blocks it.
 - **Raw files grow** with full backfills (~30 burn pages). Measure after the first week; add a GCS lifecycle rule if needed.
