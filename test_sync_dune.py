@@ -348,7 +348,7 @@ class SafetyCheck(_Base):
     def test_empty_payouts_never_touch_dune(self):
         rows = [{"ts": "t", "block_number": 1}]
         with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
-                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
                 mock.patch.object(s, "fetch_snapshot", return_value=rows), \
                 mock.patch.object(s, "fetch_pool_history", return_value=rows), \
                 mock.patch.object(s, "fetch_burns", return_value=rows), \
@@ -368,7 +368,7 @@ class SafetyCheck(_Base):
     def test_zero_treasury_never_touches_dune(self):
         rows = [{"ts": "t", "block_number": 1}]
         with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
-                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
                 mock.patch.object(s, "fetch_snapshot", return_value=rows), \
                 mock.patch.object(s, "fetch_pool_history", return_value=rows), \
                 mock.patch.object(s, "fetch_burns", return_value=rows), \
@@ -388,7 +388,7 @@ class SafetyCheck(_Base):
     def test_zero_totals_never_touch_dune(self):
         rows = [{"ts": "t", "block_number": 1}]
         with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
-                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
                 mock.patch.object(s, "fetch_snapshot", return_value=rows), \
                 mock.patch.object(s, "fetch_pool_history", return_value=rows), \
                 mock.patch.object(s, "fetch_burns", return_value=rows), \
@@ -408,7 +408,7 @@ class SafetyCheck(_Base):
     def test_skipped_network_exits_0_and_skips_that_table(self):
         rows = [{"ts": "t", "block_number": 1}]
         with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
-                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
                 mock.patch.object(s, "fetch_snapshot", return_value=rows), \
                 mock.patch.object(s, "fetch_pool_history", return_value=rows), \
                 mock.patch.object(s, "fetch_burns", return_value=rows), \
@@ -430,7 +430,7 @@ class SafetyCheck(_Base):
     def test_eval_sales_tables_written(self):
         rows = [{"ts": "t", "block_number": 1}]
         with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
-                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
                 mock.patch.object(s, "fetch_snapshot", return_value=rows), \
                 mock.patch.object(s, "fetch_pool_history", return_value=rows), \
                 mock.patch.object(s, "fetch_burns", return_value=rows), \
@@ -490,7 +490,8 @@ class History(_Base):
         files = os.listdir(self.dir)
         self.assertEqual(len(files), 1)
         self.assertNotIn(":", files[0])
-        self.assertEqual(json.load(open(os.path.join(self.dir, files[0]))), row)
+        with open(os.path.join(self.dir, files[0])) as fh:
+            self.assertEqual(json.load(fh), row)
 
     def test_failure_is_logged_not_raised(self):
         with mock.patch.dict(s.os.environ, {"HISTORY_APPEND": "1"}), \
@@ -766,7 +767,7 @@ class NoRawLeak(_Base):
     def test_main_does_not_leave_saving_on_or_write_repo_raw_out(self):
         self.assertEqual(s.RAW_OUT, _TMP_RAW)
         with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
-                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
                 mock.patch.object(s, "fetch_snapshot", side_effect=RuntimeError("stop")):
             s.main()
         self.assertTrue(s._raw["dir"].startswith(_TMP_RAW))
@@ -862,7 +863,7 @@ class SanityMain(_Base):
     def run_main(self, env=None, payouts=None, eval_sales=None):
         rows = self.ROWS
         with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k", **(env or {})}), \
-                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
                 mock.patch.object(s, "fetch_snapshot", return_value=[{"alpha_price_tao": 0.04}]), \
                 mock.patch.object(s, "fetch_pool_history", return_value=rows), \
                 mock.patch.object(s, "fetch_burns", return_value=rows), \
@@ -998,7 +999,7 @@ class DbtTables(_Base):
 
     def test_unknown_name_exits_2_before_any_fetch(self):
         with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k", "DBT_TABLES": "nope"}), \
-                mock.patch.object(s, "load_dotenv"), mock.patch.object(s.logging, "basicConfig"), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
                 mock.patch.object(s, "fetch_snapshot") as f:
             self.assertEqual(s.main(), 2)
         f.assert_not_called()

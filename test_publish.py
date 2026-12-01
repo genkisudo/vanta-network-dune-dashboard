@@ -43,7 +43,7 @@ class Publish(unittest.TestCase):
         self.run_main()
         self.assertEqual(len(self.calls), 38)  # 2026-11-28: +5 hl_vault, -2 traders_daily (removed), +5 eval sales, +3 verify_payouts
         self.assertEqual(self.calls[-2:], [("dashboard", "create"), ("dashboard", "update")])
-        ids = json.load(open(self.tmp))
+        ids = p.read_json(self.tmp)
         self.assertEqual(set(ids), {"kpis", "network", "top_payouts", "last_payouts", "dashboard_id", "dashboard_url",
                                     "tile_total_paid", "tile_total_paid_all", "tile_reserve", "tile_traders", "buyback",
                                     "tile_buyback_received", "tile_buyback_deployed_usd", "tile_volume", "tile_funded",
@@ -54,7 +54,7 @@ class Publish(unittest.TestCase):
 
     def test_tiles_are_counters_on_existing_queries(self):
         self.run_main()
-        ids = json.load(open(self.tmp))
+        ids = p.read_json(self.tmp)
         tiles = [a for a in self.full if a[:2] == ("viz", "create") and "counter" in a]
         self.assertEqual(len(tiles), 14)
         got = {(a[a.index("--query-id") + 1], json.loads(a[a.index("--options") + 1])["counterColName"]) for a in tiles}
@@ -78,9 +78,9 @@ class Publish(unittest.TestCase):
     def test_new_tile_on_existing_query_rollout(self):
         """The funded-traders rollout on the live ids: `network --viz --dashboard` = 6 Dune calls."""
         self.run_main()
-        ids = json.load(open(self.tmp))
+        ids = p.read_json(self.tmp)
         del ids["tile_funded"]
-        json.dump(ids, open(self.tmp, "w"))
+        p.write_json(self.tmp, ids)
         self.calls.clear()
         self.run_main("network", "--viz", "--dashboard")
         self.assertEqual(self.calls, [("query", "update"), ("viz", "update"), ("viz", "update"), ("viz", "create"),
@@ -96,16 +96,16 @@ class Publish(unittest.TestCase):
 
     def test_tiles_added_to_existing_ids(self):
         self.run_main()
-        ids = json.load(open(self.tmp))
+        ids = p.read_json(self.tmp)
         for k in ("tile_total_paid", "tile_reserve", "tile_traders"):
             del ids[k]
-        json.dump(ids, open(self.tmp, "w"))
+        p.write_json(self.tmp, ids)
         self.calls.clear()
         self.run_main("tiles", "--dashboard")
         self.assertEqual(self.calls, [("viz", "create")] * 3 + [("dashboard", "update")])
 
     def test_real_layout_places_every_widget(self):
-        layout = json.load(open(os.path.join(os.path.dirname(p.__file__), "dashboard.json"), encoding="utf-8"))
+        layout = p.read_json(os.path.join(os.path.dirname(p.__file__), "dashboard.json"))
         ids = {k: {"query_id": 1, "viz_id": i} for i, k in enumerate([q[0] for q in p.QUERIES] + [t[0] for t in p.TILES])}
         _, viz = p.widgets(ids, layout)
         self.assertEqual(len(viz), len(ids))  # nothing appended: every query and tile has a position
@@ -150,14 +150,14 @@ class Publish(unittest.TestCase):
     def test_pull_dashboard_saves_live_layout(self):
         self.write_layout({"text_widgets": [], "visualization_widgets": []})
         self.run_main()
-        ids = json.load(open(self.tmp))
+        ids = p.read_json(self.tmp)
         self.live = {"text_widgets": [{"widget_id": 1, "text": "# Edited on dune.com", "position": {"row": 0, "col": 0, "size_x": 6, "size_y": 2}}],
                      "visualization_widgets": [{"widget_id": 2, "visualization_id": ids["network"]["viz_id"],
                                                 "position": {"row": 2, "col": 0, "size_x": 6, "size_y": 8}}]}
         self.calls.clear()
         self.run_main("--pull-dashboard", "none")
         self.assertEqual(self.calls, [("dashboard", "get")])
-        saved = json.load(open(self.tmp + ".layout", encoding="utf-8"))
+        saved = p.read_json(self.tmp + ".layout")
         self.assertEqual(saved["text_widgets"][0]["text"], "# Edited on dune.com")
         self.assertEqual(saved["visualization_widgets"], [{"query": "network", "position": self.live["visualization_widgets"][0]["position"]}])
 
