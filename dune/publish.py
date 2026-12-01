@@ -139,7 +139,9 @@ calls = [0]
 def load_env():
     f = os.path.join(HERE, "..", ".env")
     if os.path.exists(f):
-        for line in open(f):
+        with open(f) as fh:
+            lines = fh.readlines()
+        for line in lines:
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
@@ -163,8 +165,19 @@ def dune(*args, dry=False):
         return {"raw": r.stdout}
 
 
+def read_json(path):
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def write_json(path, data):
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=2)
+
+
 def load_layout():
-    return json.load(open(LAYOUT, encoding="utf-8"))
+    with open(LAYOUT, encoding="utf-8") as fh:
+        return json.load(fh)
 
 
 def widgets(ids, layout):
@@ -212,14 +225,15 @@ def main():
     load_env()
     if not dry and not os.environ.get("DUNE_API_KEY"):
         sys.exit("missing DUNE_API_KEY")
-    ids = json.load(open(IDS)) if os.path.exists(IDS) else {}
-    save = (lambda: None) if dry else (lambda: json.dump(ids, open(IDS, "w"), indent=2))
+    ids = read_json(IDS) if os.path.exists(IDS) else {}
+    save = (lambda: None) if dry else (lambda: write_json(IDS, ids))
     try:
         only = [a for a in sys.argv[1:] if not a.startswith("--")]
         for key, name, viz_name, opts in QUERIES:
             if only and key not in only:
                 continue
-            sql = open(os.path.join(HERE, key + ".sql")).read()
+            with open(os.path.join(HERE, key + ".sql")) as fh:
+                sql = fh.read()
             q = ids.setdefault(key, {})
             if q.get("query_id"):
                 dune("query", "update", str(q["query_id"]), "--name", name, "--sql", sql, dry=dry)  # keeps the title in sync

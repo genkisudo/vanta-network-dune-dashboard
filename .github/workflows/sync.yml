@@ -48,7 +48,7 @@ jobs:
       RAW_RUN_ID: gh${{ github.run_id }}-${{ github.run_attempt }}   # raw folder / seed name: one per attempt
       ALERTS_FILE: ${{ github.workspace }}/alerts.md   # skips / mismatches; the last step turns it into an issue
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: astral-sh/setup-uv@v10.4.0   # Python 3.12 from .python-version, packages from uv.lock
         with:
           enable-cache: true
@@ -59,7 +59,7 @@ jobs:
           GITHUB_STEP_SUMMARY: ""
         run: uv run --no-sync python -m unittest -v test_sync_dune test_publish test_upload_marts
       - name: Restore state (burns cache, Dune upload hashes, sanity baseline)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: state/
           key: sn8-burns-${{ github.run_id }}-${{ github.run_attempt }}
@@ -100,13 +100,13 @@ jobs:
         # by a failed run is dropped from it, so the next run re-uploads it instead of skipping it as unchanged).
         # last_good.json is only rewritten by successful runs, so saving it here never moves the baseline.
         if: always() && hashFiles('state/**') != ''
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: state/
           key: sn8-burns-${{ github.run_id }}-${{ github.run_attempt }}   # caches are immutable: a new one every run
       - name: Google Cloud login (keyless)
         if: always() && github.ref == 'refs/heads/main' && (hashFiles('history_out/*.json') != '' || hashFiles('raw_out/**') != '' || hashFiles('state/sn8_burns.json') != '')
-        uses: google-github-actions/auth@v2
+        uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_SA_EMAIL }}
@@ -135,7 +135,7 @@ jobs:
           gcloud storage cp --no-clobber "sn8_burns_$r.json.gz" "gs://${{ vars.GCS_BUCKET }}/vanta/seed/${r:0:4}/${r:4:2}/${r:6:2}/"
       - name: Upload log
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: sync-log
           path: |

@@ -85,7 +85,9 @@ def read_dune_target():
 def load_dotenv():
     f = os.path.join(HERE, ".env")
     if os.path.exists(f):
-        for line in open(f):
+        with open(f) as fh:
+            lines = fh.readlines()
+        for line in lines:
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
@@ -598,7 +600,8 @@ def burn_key(d):
 def fetch_burns(full):
     cache = {}
     if os.path.exists(STATE) and not full:
-        cache = json.load(open(STATE))
+        with open(STATE) as fh:
+            cache = json.load(fh)
     params = {"netuid": NETUID, "order_dir": "desc"}
     if cache:
         params["block_start"] = max(v["block_number"] for v in cache.values()) - OVERLAP_BLOCKS
@@ -610,7 +613,8 @@ def fetch_burns(full):
         cache[burn_key(d)] = d
     os.makedirs(os.path.dirname(STATE), exist_ok=True)
     tmp = STATE + ".tmp"
-    json.dump(cache, open(tmp, "w"))
+    with open(tmp, "w") as fh:
+        json.dump(cache, fh)
     os.replace(tmp, STATE)
     rows = [{
         "ts": ts(d["timestamp"]), "block_number": d["block_number"], "extrinsic_id": d.get("extrinsic_id"),
@@ -665,7 +669,10 @@ def rebuild_history(folder):
     """Replace the Dune history table with every row file in `folder` (a local copy of the bucket's history)."""
     rows = []
     for root, _, files in os.walk(folder):
-        rows += [json.load(open(os.path.join(root, f))) for f in files if f.endswith(".json")]
+        for f in files:
+            if f.endswith(".json"):
+                with open(os.path.join(root, f)) as fh:
+                    rows.append(json.load(fh))
     if not rows:
         raise RuntimeError(f"no history rows in {folder}; refusing to clear {HISTORY_TABLE}")
     rows.sort(key=lambda r: r["synced_at"])
@@ -877,9 +884,13 @@ def fetch_other_apis():
     return payouts, totals, network, hl_vault, eval_sales
 
 
-def main():
+def setup_logging():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s",
                         handlers=[logging.FileHandler(LOG), logging.StreamHandler(sys.stdout)])
+
+
+def main():
+    setup_logging()
     load_dotenv()
     dry = "--no-dune" in sys.argv  # fetch + checks + shadow_out/ only: no Dune call, no history row, no baseline update
     for k in ("TAOSTATS_API_KEY",) + (() if dry else ("DUNE_API_KEY",)):
