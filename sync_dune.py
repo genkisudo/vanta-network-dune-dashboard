@@ -48,7 +48,7 @@ MAX_429_RETRIES = 4
 OVERLAP_BLOCKS = 600    # re-fetch the last ~2h of burns each run to catch late indexing
 
 BUYBACK = "5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK"   # Vanta buyback wallet
-RESERVE = "5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn"   # Vanta Trading reserve (pays traders)
+RESERVE = "5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn"   # Vanta Trading miner wallet ("reserve" on the dashboard)
 TREASURY = "5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y"  # Vanta wallet: dashboard "Treasury reserve" tile
 INTERNAL = {                                                    # transfers to these are not payouts
     RESERVE,

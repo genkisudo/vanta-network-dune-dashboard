@@ -199,7 +199,7 @@ Buyback funder (sends TAO to the buyback wallet; confirmed by the project owner 
 
 https://taostats.io/account/5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK/transactions
 
-Vanta Trading reserve wallet (SN8 held to pay Vanta Trading traders): 5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn
+Vanta Trading **miner wallet** (`RESERVE` in code, "Reserve" on the dashboard; SN8 held to pay Vanta Trading traders): 5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn
 
 **Roles per the user (2026-11-28):** `5EBzTWPQ…EmuYn` (`RESERVE` in code) is the **Vanta Trading miner wallet**, used for buybacks, burns and alpha transfers related to Vanta Trading activity. `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (`TREASURY`) is the **SN8 owner / primary address**: in Bittensor subnets the owner address is the project's main treasury/control wallet. The code constants and dashboard labels ("Reserve", "Treasury reserve") stay as they are (decided 2026-11-28: do not rename).
 
