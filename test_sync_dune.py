@@ -429,26 +429,31 @@ class SafetyCheck(_Base):
             self.assertEqual(s.main(), 1)
         d.assert_not_called()
 
-    def test_zero_conviction_never_touches_dune(self):
+    def test_conviction_miss_skips_only_that_table(self):
         rows = [{"ts": "t", "block_number": 1}]
-        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
-                mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
-                mock.patch.object(s, "fetch_snapshot", return_value=rows), \
-                mock.patch.object(s, "fetch_pool_history", return_value=rows), \
-                mock.patch.object(s, "fetch_burns", return_value=rows), \
-                mock.patch.object(s, "fetch_vanta_payouts", return_value=[{"amount_usd": 1.0, "ts": "t"}]), \
-                mock.patch.object(s, "fetch_payout_totals", return_value=TOTALS), \
-                mock.patch.object(s, "fetch_outflows", return_value=rows), \
-                mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
-                mock.patch.object(s, "fetch_buyback", return_value=rows), \
-                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
-                mock.patch.object(s, "fetch_conviction", return_value=[]), \
-                mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
-                mock.patch.object(s, "fetch_hl_vault", return_value=None), \
-                mock.patch.object(s, "fetch_eval_sales", return_value=None), \
-                mock.patch.object(s, "dune") as d:
-            self.assertEqual(s.main(), 1)
-        d.assert_not_called()
+        misses = (mock.Mock(return_value=[]), mock.Mock(return_value=[{"alpha_locked": 0.0}]),
+                  mock.Mock(side_effect=RuntimeError("HTTP 500")))
+        for fetch in misses:
+            with self.subTest(fetch=fetch), \
+                    mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
+                    mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
+                    mock.patch.object(s, "fetch_snapshot", return_value=rows), \
+                    mock.patch.object(s, "fetch_pool_history", return_value=rows), \
+                    mock.patch.object(s, "fetch_burns", return_value=rows), \
+                    mock.patch.object(s, "fetch_vanta_payouts", return_value=[{"amount_usd": 1.0, "ts": "t"}]), \
+                    mock.patch.object(s, "fetch_payout_totals", return_value=TOTALS), \
+                    mock.patch.object(s, "fetch_outflows", return_value=rows), \
+                    mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
+                    mock.patch.object(s, "fetch_buyback", return_value=rows), \
+                    mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
+                    mock.patch.object(s, "fetch_conviction", fetch), \
+                    mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
+                    mock.patch.object(s, "fetch_hl_vault", return_value=None), \
+                    mock.patch.object(s, "fetch_eval_sales", return_value=None), \
+                    mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
+                self.assertEqual(s.main(), 0)
+            self.assertEqual(rep.call_count, 9)
+            self.assertNotIn("vanta_conviction_snapshot", [c.args[0] for c in rep.call_args_list])
 
     def test_skipped_network_exits_0_and_skips_that_table(self):
         rows = [{"ts": "t", "block_number": 1}]
