@@ -64,7 +64,7 @@ Subnet king (not the lock size): after 365.25 days, the hotkey with the highest 
 
 ## 4. Local total or daily series
 
-The synced total is one row: the owner wallet's current lock (`vanta_conviction_snapshot`), not a sum of every SN8 lock and not a daily series. The lock is already inside the treasury. A failed fetch, a missing lock, or zero locked alpha leaves that Dune table as it was and the rest of the sync continues. dbt mart `vanta_conviction_snapshot` mirrors that row. Daily history does not store it yet.
+The synced total is one row: the owner wallet's current lock (`vanta_conviction_snapshot`), not a sum of every SN8 lock and not a daily series. The lock is already inside the treasury. A failed fetch, a missing lock, zero locked alpha, or a day-on-day move over ±60% leaves that Dune table as it was and the rest of the sync continues. dbt mart `vanta_conviction_snapshot` mirrors that row. `vanta_daily_history` stores `conviction_alpha` and `locked_usd` for the lock this run accepted (NULL when it was skipped, and on rows from before 2026-12-07).
 
 The blog claim (about 40,000 alpha, roughly $300,000, plus "buybacks covered 76% of miner emissions for the month") has no date window, wallet, or formula. Post file date is 2026-10-31, updated 2026-12-02. It does not match the 990,000 alpha owner lock read on 2026-12-06.
 

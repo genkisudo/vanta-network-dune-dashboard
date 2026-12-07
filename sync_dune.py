@@ -20,7 +20,7 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.vanta_network_snapshot     1 row: total traders, funded traders + 30-day trading volume (Vanta validator API; skipped if it fails,
                                   last good data kept, exit 0; a GitHub Actions job summary notes the skip)
 Daily history (append-only, only with HISTORY_APPEND=1, i.e. the daily job on main):
-  <ns>.vanta_daily_history        1 row per run: SN8 price, reserve, treasury, payouts, traders, volume. Never cleared;
+  <ns>.vanta_daily_history        1 row per run: SN8 price, reserve, treasury, conviction lock, payouts, traders, volume. Never cleared;
                                   the row is also saved to history_out/ and copied to Cloud Storage by the workflow.
                                   Rebuild from a bucket copy: uv run python sync_dune.py --rebuild-history <folder>
 Raw landing: every API response of a run is saved untouched to raw_out/<run>/ (gzipped JSON envelopes; validator
@@ -674,9 +674,13 @@ def fetch_burns(full):
 
 
 # ---------------- daily history (append-only) ----------------
-def history_row(snap, payouts, totals, reserve, treasury, network):
-    """1 row of today's headline numbers. Snapshot tables are overwritten daily; this row keeps them over time."""
+def history_row(snap, payouts, totals, reserve, treasury, network, conviction=None):
+    """1 row of today's headline numbers. Snapshot tables are overwritten daily; this row keeps them over time.
+
+    conviction is the row this run accepted. A miss or a rejected move passes [] and the lock columns stay NULL.
+    """
     s, r, t, n = snap[0], reserve[0], treasury[0], (network or [{}])[0]
+    c0 = (conviction or [{}])[0]
     return {
         "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "alpha_price_tao": s.get("alpha_price_tao"), "market_cap_tao": s.get("market_cap_tao"), "tao_usd": r.get("tao_usd"),
@@ -686,6 +690,7 @@ def history_row(snap, payouts, totals, reserve, treasury, network):
         "paid_all_rails_usd": totals[0].get("paid_to_date_usd"), "payouts_all_rails": totals[0].get("rewards"),
         "total_traders": n.get("total_traders"), "funded_traders": n.get("funded_traders"),  # NULL if the validator
         "volume_30d_usd": n.get("volume_30d_usd"),                                            # step was skipped
+        "conviction_alpha": c0.get("alpha_locked"), "locked_usd": c0.get("locked_usd"),       # NULL if the lock was skipped
     }
 
 
@@ -741,7 +746,7 @@ SANITY_LEDGER_TOL = 0.05     # on-chain CSV rows vs verify.json verifiable_rewar
 GROW_COUNTS = ("payout_rows", "traders_paid")                 # ledgers: never go down
 GROW_USD = ("onchain_paid_usd", "paid_to_date_usd")
 APPEND_ROWS = ("burns_rows", "outflows_rows", "buyback_rows", "pool_history_rows")
-MOVES = ("reserve_alpha", "treasury_tao", "alpha_price_tao", "tao_usd", "conviction_alpha")
+MOVES = ("reserve_alpha", "treasury_tao", "alpha_price_tao", "tao_usd")  # conviction_alpha is checked on its own
 
 
 def baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction):
@@ -779,6 +784,22 @@ def sanity_check(cur, last):
         elif k in MOVES and p and abs(c / p - 1) > SANITY_MAX_MOVE:
             bad.append(f"{k} moved {c / p - 1:+.0%} since the last good run ({p:,.6g} -> {c:,.6g})")
     return bad
+
+
+def conviction_move(cur, last):
+    """Reason to refuse this run's conviction lock, or None. Same ±60% rule as the other balances.
+
+    A hit skips only vanta_conviction_snapshot. It does not abort the sync. The mart gate uses the same rule
+    against this run's Python rows, so a wild mart still falls back to those rows.
+    """
+    if not last:
+        return None
+    c, p = cur.get("conviction_alpha"), last.get("conviction_alpha")
+    if c is None or p is None or not p:
+        return None
+    if abs(c / p - 1) > SANITY_MAX_MOVE:
+        return f"conviction_alpha moved {c / p - 1:+.0%} since the last good run ({p:,.6g} -> {c:,.6g})"
+    return None
 
 
 def eval_sales_check(eval_sales, last):
@@ -846,9 +867,12 @@ TOTALS_SCHEMA = [col("paid_to_date_usd", D, False), col("rewards", I), col("veri
 HISTORY_SCHEMA = [col("synced_at", T, False)] + [col(c, D) for c in (
     "alpha_price_tao", "market_cap_tao", "tao_usd", "reserve_alpha", "reserve_sn8_usd", "treasury_tao", "treasury_usd")] + [
     col("onchain_payouts", I), col("onchain_paid_usd", D), col("paid_all_rails_usd", D), col("payouts_all_rails", I),
-    col("total_traders", I), col("volume_30d_usd", D), col("funded_traders", I)]
-HISTORY_DESC = ("Vanta daily history, append-only: one row per daily sync (SN8 price, reserve, treasury, payouts, traders, "
-                "funded traders, volume). Several rows on one day are possible: read the latest per day. Rebuild: sync_dune.py --rebuild-history DIR.")
+    col("total_traders", I), col("volume_30d_usd", D), col("funded_traders", I),
+    col("conviction_alpha", D), col("locked_usd", D)]
+HISTORY_DESC = ("Vanta daily history, append-only: one row per daily sync (SN8 price, reserve, treasury, conviction lock, "
+                "payouts, traders, funded traders, volume). conviction_alpha and locked_usd are NULL when the lock was skipped "
+                "and on rows from before 2026-12-07. Several rows on one day are possible: read the latest per day. "
+                "Rebuild: sync_dune.py --rebuild-history DIR.")
 NETWORK_SCHEMA = [col("total_traders", I, False), col("funded_traders", I, False), col("volume_30d_usd", D, False), col("volume_window_start", T),
                   col("volume_window_end", T), col("data_lag_hours", D), col("synced_at", T, False)]
 BUYBACK_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("direction", V, False),
@@ -1001,6 +1025,12 @@ def main():
             if not override:
                 write_step_summary("; ".join(bad), heading="Evaluation sales tables skipped (sanity check)", table="vanta_eval_sales_*")
                 eval_sales, cur["eval_net_usd"], cur["eval_sales"] = None, None, None  # baseline keeps the last good values
+        if msg := conviction_move(cur, last):
+            log.warning("sanity: %s", msg)
+            if not override:
+                write_step_summary(msg + ". Set SANITY_OVERRIDE=1 for one manual run if the change is real.",
+                                   heading="Conviction table skipped (sanity check)", table="vanta_conviction_snapshot")
+                conviction, cur["conviction_alpha"] = [], None  # baseline keeps the last good lock
         if bad := sanity_check(cur, last):
             msg = "; ".join(bad)
             if not override:
@@ -1019,7 +1049,7 @@ def main():
             log.info("fetched: network %s", network[0])
             names.append(publish("vanta_network_snapshot", network))
         if not dry:
-            append_history(history_row(snap, payouts, totals, reserve, treasury, network))  # before the optional uploads
+            append_history(history_row(snap, payouts, totals, reserve, treasury, network, conviction))  # before the optional uploads
         if hl_vault:
             log.info("fetched: hl vault %s", hl_vault[0])
             names += optional_upload("Hyperliquid vault", [("hl_vault_snapshot", hl_vault)])

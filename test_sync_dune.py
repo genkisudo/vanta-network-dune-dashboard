@@ -522,6 +522,10 @@ class History(_Base):
         self.assertIsNone(r["total_traders"])
         self.assertEqual(set(r), {c["name"] for c in s.HISTORY_SCHEMA})  # row matches the Dune schema exactly
         self.assertIsNone(r["funded_traders"])
+        self.assertIsNone(r["conviction_alpha"])
+        self.assertIsNone(r["locked_usd"])
+        r = s.history_row(*self.ARGS, None, [{"alpha_locked": 990_000.0, "locked_usd": 360.0}])
+        self.assertEqual((r["conviction_alpha"], r["locked_usd"]), (990_000.0, 360.0))
         r = s.history_row(*self.ARGS, [{"total_traders": 9, "funded_traders": 7, "volume_30d_usd": 1e9}])
         self.assertEqual((r["total_traders"], r["funded_traders"]), (9, 7))
 
@@ -564,6 +568,8 @@ class History(_Base):
         self.assertEqual([r["synced_at"] for r in rows], ["2026-11-24T06:20:00Z", "2026-11-25T06:20:00Z"])
         self.assertEqual(set(rows[0]), {c["name"] for c in s.HISTORY_SCHEMA})  # old files: missing columns -> NULL
         self.assertIsNone(rows[0]["funded_traders"])
+        self.assertIsNone(rows[0]["conviction_alpha"])
+        self.assertIsNone(rows[0]["locked_usd"])
 
 
 class DuneTarget(_Base):
@@ -874,11 +880,17 @@ class Sanity(_Base):
         self.assertIn("burns_rows dropped", bad[0])
 
     def test_big_moves_fail(self):
-        for k, f in (("reserve_alpha", 0.3), ("treasury_tao", 1.7), ("alpha_price_tao", 1000), ("tao_usd", 0.001),
-                     ("conviction_alpha", 0.3)):
+        for k, f in (("reserve_alpha", 0.3), ("treasury_tao", 1.7), ("alpha_price_tao", 1000), ("tao_usd", 0.001)):
             with self.subTest(k):
                 bad = s.sanity_check(self.cur(**{k: self.GOOD[k] * f}), self.GOOD)
                 self.assertTrue(bad and k in bad[0] and "moved" in bad[0], bad)
+
+    def test_conviction_move_is_separate_from_the_abort(self):
+        moved = self.cur(conviction_alpha=self.GOOD["conviction_alpha"] * 0.3)
+        self.assertEqual(s.sanity_check(moved, self.GOOD), [])  # does not abort the sync
+        self.assertIn("conviction_alpha moved", s.conviction_move(moved, self.GOOD))
+        self.assertIsNone(s.conviction_move(self.cur(), self.GOOD))
+        self.assertIsNone(s.conviction_move(self.cur(conviction_alpha=None), self.GOOD))
 
     def test_cross_source_checks_run_without_baseline(self):
         self.assertEqual(s.sanity_check(self.cur(), None), [])
@@ -913,7 +925,7 @@ class SanityMain(_Base):
     """main(): a failed check never touches Dune; a good run writes the baseline; the override continues."""
     ROWS = [{"ts": "t", "block_number": 1}]
 
-    def run_main(self, env=None, payouts=None, eval_sales=None):
+    def run_main(self, env=None, payouts=None, eval_sales=None, conviction=None):
         rows = self.ROWS
         with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k", **(env or {})}), \
                 mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
@@ -926,7 +938,7 @@ class SanityMain(_Base):
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
-                mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
+                mock.patch.object(s, "fetch_conviction", return_value=conviction or [{"alpha_locked": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=eval_sales), \
@@ -951,6 +963,17 @@ class SanityMain(_Base):
         self.assertEqual(code, 0)
         self.assertEqual(rep.call_count, 10)
         self.assertEqual(s.load_baseline()["payout_rows"], 1)
+
+    def test_big_conviction_move_skips_only_that_table(self):
+        s.save_baseline({}, {"conviction_alpha": 100.0})
+        code, rep = self.run_main(conviction=[{"alpha_locked": 10.0, "locked_usd": 1.0}])
+        self.assertEqual(code, 0)
+        self.assertNotIn("vanta_conviction_snapshot", [c.args[0] for c in rep.call_args_list])
+        self.assertEqual(s.load_baseline()["conviction_alpha"], 100.0)  # rejected number is not the new baseline
+        code, rep = self.run_main(env={"SANITY_OVERRIDE": "1"}, conviction=[{"alpha_locked": 10.0, "locked_usd": 1.0}])
+        self.assertEqual(code, 0)
+        self.assertIn("vanta_conviction_snapshot", [c.args[0] for c in rep.call_args_list])
+        self.assertEqual(s.load_baseline()["conviction_alpha"], 10.0)
 
     def test_bad_eval_sales_skip_only_their_tables(self):
         bad = ([{"day": "d", "usd": 1.0}], [{"size_usd": 1}], [{"net_usd": 5.0, "sales": 1}])
