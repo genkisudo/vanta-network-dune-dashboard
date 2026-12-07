@@ -16,6 +16,7 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.vanta_buyback_events       every SN8 stake event of the buyback wallet (buy, transfer_in/out, sell)
   <ns>.treasury_reserve           1 row: total balance of the TREASURY wallet (free TAO + alpha on all subnets, TAO, USD)
   <ns>.vanta_conviction_snapshot  1 row: SN8 alpha the TREASURY (subnet owner) wallet has locked in conviction
+                                  (already inside the treasury balance). Skipped, last good row kept, if the fetch fails or the lock is missing or zero
   <ns>.vanta_network_snapshot     1 row: total traders, funded traders + 30-day trading volume (Vanta validator API; skipped if it fails,
                                   last good data kept, exit 0; a GitHub Actions job summary notes the skip)
 Daily history (append-only, only with HISTORY_APPEND=1, i.e. the daily job on main):
@@ -456,6 +457,7 @@ def fetch_conviction(tao_usd):
         return []
     d = own[0]
     alpha, tao, conv = rao(d.get("amount_locked")), rao(d.get("amount_tao")), rao(d.get("conviction"))
+    # The locked alpha stays in the treasury wallet's stake. This row is that slice, not a second balance.
     return [{
         "ts": ts(d.get("timestamp")), "block_number": d.get("block_number"),
         "coldkey": d["coldkey"], "hotkey": d.get("hotkey"),
@@ -467,6 +469,25 @@ def fetch_conviction(tao_usd):
         "locked_usd": None if tao is None or tao_usd is None else tao * tao_usd,
         "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }]
+
+
+def conviction_rows(tao_usd):
+    """The owner lock, or [] so the caller leaves vanta_conviction_snapshot untouched.
+
+    A Taostats error, a missing owner lock, or zero locked alpha skips only this table. The rest of the sync continues.
+    """
+    try:
+        rows = fetch_conviction(tao_usd)
+    except Exception as e:
+        log.warning("conviction fetch failed, leaving vanta_conviction_snapshot untouched: %s", e)
+        write_step_summary(str(e), heading="Conviction table skipped", table="vanta_conviction_snapshot")
+        return []
+    if rows and rows[0].get("alpha_locked"):
+        return rows
+    log.warning("conviction: no usable owner lock, leaving vanta_conviction_snapshot untouched")
+    write_step_summary("no SN8 lock for the treasury wallet, or the locked alpha is zero",
+                       heading="Conviction table skipped", table="vanta_conviction_snapshot")
+    return []
 
 
 def fetch_treasury():
@@ -863,7 +884,7 @@ TABLES = {
     "vanta_buyback_events": (f"SN8 stake events of the Vanta buyback wallet {BUYBACK} (Taostats stake-events): buys, transfers in/out. usd_value at settlement.", BUYBACK_SCHEMA),
     "vanta_reserve_snapshot": ("Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA),
     "treasury_reserve": (f"Total balance of Vanta wallet {TREASURY} in TAO and USD (Taostats): free TAO + alpha on all subnets.", TREASURY_SCHEMA),
-    "vanta_conviction_snapshot": (f"SN8 conviction lock of the subnet owner wallet {TREASURY} (Taostats /v1/subnets/conviction): alpha that cannot be unstaked, its TAO and USD value, and the conviction score. One lock per coldkey; this row is Vanta's.", CONVICTION_SCHEMA),
+    "vanta_conviction_snapshot": (f"SN8 conviction lock of the subnet owner wallet {TREASURY} (Taostats /v1/subnets/conviction): alpha that cannot be unstaked, its TAO and USD value, and the conviction score. The lock is already inside the treasury balance. One lock per coldkey; this row is Vanta's.", CONVICTION_SCHEMA),
     "vanta_network_snapshot": ("Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA),
     "hl_vault_snapshot": (f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA),
     "vanta_eval_sales_daily": (f"Vanta evaluation sales per day (USD, card + crypto, count). {_EVAL_SRC}.", EVAL_DAILY_SCHEMA),
@@ -957,7 +978,7 @@ def main():
             reserve = fetch_reserve()
             buyback = fetch_buyback()
             treasury = fetch_treasury()
-            conviction = fetch_conviction(treasury[0]["tao_usd"])
+            conviction = conviction_rows(treasury[0]["tao_usd"])  # [] = leave the Dune table untouched
             payouts, totals, network, hl_vault, eval_sales = web.result()
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
                  len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
@@ -970,7 +991,7 @@ def main():
                  hist[0]["ts"] if hist else None, hist[-1]["ts"] if hist else None, len(burns),
                  burns[0]["ts"] if burns else None, burns[-1]["ts"] if burns else None)
         if not hist or not burns or not payouts or not outflows or not reserve[0]["alpha_balance"] or not buyback or not treasury[0]["total_tao"] \
-                or not totals[0]["paid_to_date_usd"] or not conviction or not conviction[0]["alpha_locked"]:
+                or not totals[0]["paid_to_date_usd"]:
             raise RuntimeError("empty dataset from Taostats; refusing to clear Dune tables")
         override = os.environ.get("SANITY_OVERRIDE") == "1"  # deliberate manual run after a real, large change
         last = load_baseline()
@@ -987,11 +1008,13 @@ def main():
                                    heading="Sync aborted: sanity check failed", table="all tables")
                 raise RuntimeError(f"sanity check failed, refusing to clear Dune tables: {msg}")
             log.warning("sanity: SANITY_OVERRIDE=1, continuing despite: %s", msg)
-        names = [publish(n, rows) for n, rows in (
+        tables = [
             ("taostats_sn8_snapshot", snap), ("taostats_sn8_pool_history", hist), ("taostats_sn8_alpha_burns", burns),
             ("vanta_payouts", payouts), ("vanta_payout_totals", totals), ("vanta_reserve_outflows", outflows),
-            ("vanta_buyback_events", buyback), ("vanta_reserve_snapshot", reserve), ("treasury_reserve", treasury),
-            ("vanta_conviction_snapshot", conviction))]
+            ("vanta_buyback_events", buyback), ("vanta_reserve_snapshot", reserve), ("treasury_reserve", treasury)]
+        if conviction:  # a miss leaves the last good row; never clear the table
+            tables.append(("vanta_conviction_snapshot", conviction))
+        names = [publish(n, rows) for n, rows in tables]
         if network:
             log.info("fetched: network %s", network[0])
             names.append(publish("vanta_network_snapshot", network))
