@@ -15,6 +15,7 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.vanta_reserve_snapshot     1 row: current reserve balance (alpha, TAO, USD)
   <ns>.vanta_buyback_events       every SN8 stake event of the buyback wallet (buy, transfer_in/out, sell)
   <ns>.treasury_reserve           1 row: total balance of the TREASURY wallet (free TAO + alpha on all subnets, TAO, USD)
+  <ns>.vanta_conviction_snapshot  1 row: SN8 alpha the TREASURY (subnet owner) wallet has locked in conviction
   <ns>.vanta_network_snapshot     1 row: total traders, funded traders + 30-day trading volume (Vanta validator API; skipped if it fails,
                                   last good data kept, exit 0; a GitHub Actions job summary notes the skip)
 Daily history (append-only, only with HISTORY_APPEND=1, i.e. the daily job on main):
@@ -441,6 +442,33 @@ def fetch_reserve():
     }]
 
 
+def fetch_conviction(tao_usd):
+    """1 row: the SN8 conviction lock of the subnet owner wallet (TREASURY).
+
+    One lock per coldkey. Other coldkeys (including alpha locked *to* the owner hotkey) are not Vanta's.
+    `amount_locked` / `amount_tao` / `conviction` are rao strings. On an owner-hotkey lock the score equals
+    the locked alpha. tao_usd is the same price fetch_treasury() just used, so this costs no extra price call.
+    """
+    locks = paged("/v1/subnets/conviction", {"netuid": NETUID, "order_by": "amount_locked", "order_dir": "desc"})
+    own = [d for d in locks if d.get("coldkey") == TREASURY]
+    if len(own) != 1:
+        log.warning("conviction: expected 1 SN8 lock for the treasury wallet, got %d of %d", len(own), len(locks))
+        return []
+    d = own[0]
+    alpha, tao, conv = rao(d.get("amount_locked")), rao(d.get("amount_tao")), rao(d.get("conviction"))
+    return [{
+        "ts": ts(d.get("timestamp")), "block_number": d.get("block_number"),
+        "coldkey": d["coldkey"], "hotkey": d.get("hotkey"),
+        "alpha_locked": alpha, "tao_locked": tao, "conviction": conv,
+        "perpetual": int(bool(d.get("perpetual"))),
+        "is_owner_hotkey": int(bool(d.get("is_owner_hotkey"))),
+        "is_owner_coldkey": int(bool(d.get("is_owner_coldkey"))),
+        "tao_usd": tao_usd,
+        "locked_usd": None if tao is None or tao_usd is None else tao * tao_usd,
+        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }]
+
+
 def fetch_treasury():
     """1 row: total balance of the TREASURY wallet in TAO and USD (free TAO + alpha on every subnet)."""
     a = taostats(f"/v1/accounts/{TREASURY}", {})["data"][0]
@@ -692,10 +720,10 @@ SANITY_LEDGER_TOL = 0.05     # on-chain CSV rows vs verify.json verifiable_rewar
 GROW_COUNTS = ("payout_rows", "traders_paid")                 # ledgers: never go down
 GROW_USD = ("onchain_paid_usd", "paid_to_date_usd")
 APPEND_ROWS = ("burns_rows", "outflows_rows", "buyback_rows", "pool_history_rows")
-MOVES = ("reserve_alpha", "treasury_tao", "alpha_price_tao", "tao_usd")
+MOVES = ("reserve_alpha", "treasury_tao", "alpha_price_tao", "tao_usd", "conviction_alpha")
 
 
-def baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales):
+def baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction):
     """Headline counts and totals of this run (no rows). None = not available this run (not checked, not saved)."""
     t, r, e = totals[0], reserve[0], (eval_sales[2][0] if eval_sales else {})
     return {
@@ -705,6 +733,7 @@ def baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback,
         "burns_rows": len(burns), "outflows_rows": len(outflows), "buyback_rows": len(buyback), "pool_history_rows": len(hist),
         "reserve_alpha": r.get("alpha_balance"), "treasury_tao": treasury[0].get("total_tao"),
         "alpha_price_tao": snap[0].get("alpha_price_tao") if snap else None, "tao_usd": r.get("tao_usd"),
+        "conviction_alpha": conviction[0].get("alpha_locked") if conviction else None,
         "eval_net_usd": e.get("net_usd"), "eval_sales": e.get("sales"),
     }
 
@@ -808,6 +837,10 @@ RESERVE_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("walle
     "alpha_balance", "alpha_value_tao", "alpha_price_tao", "free_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
 TREASURY_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("wallet", V)] + [col(c, D) for c in (
     "free_tao", "sn8_alpha_tao", "other_alpha_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
+CONVICTION_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("coldkey", V, False), col("hotkey", V),
+                     col("alpha_locked", D, False), col("tao_locked", D), col("conviction", D),
+                     col("perpetual", B), col("is_owner_hotkey", B), col("is_owner_coldkey", B),
+                     col("tao_usd", D), col("locked_usd", D), col("synced_at", T)]
 HL_VAULT_SCHEMA = [col("vault_address", V, False), col("name", V), col("leader", V)] + [col(c, D) for c in (
     "account_value_usd", "pnl_all_time_usd", "pnl_30d_usd", "pnl_7d_usd", "pnl_24h_usd", "volume_all_time_usd",
     "leader_commission", "leader_fraction", "apr")] + [col("followers", I), col("is_closed", B), col("as_of", T), col("synced_at", T)]
@@ -830,6 +863,7 @@ TABLES = {
     "vanta_buyback_events": (f"SN8 stake events of the Vanta buyback wallet {BUYBACK} (Taostats stake-events): buys, transfers in/out. usd_value at settlement.", BUYBACK_SCHEMA),
     "vanta_reserve_snapshot": ("Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA),
     "treasury_reserve": (f"Total balance of Vanta wallet {TREASURY} in TAO and USD (Taostats): free TAO + alpha on all subnets.", TREASURY_SCHEMA),
+    "vanta_conviction_snapshot": (f"SN8 conviction lock of the subnet owner wallet {TREASURY} (Taostats /v1/subnets/conviction): alpha that cannot be unstaked, its TAO and USD value, and the conviction score. One lock per coldkey; this row is Vanta's.", CONVICTION_SCHEMA),
     "vanta_network_snapshot": ("Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA),
     "hl_vault_snapshot": (f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA),
     "vanta_eval_sales_daily": (f"Vanta evaluation sales per day (USD, card + crypto, count). {_EVAL_SRC}.", EVAL_DAILY_SCHEMA),
@@ -923,19 +957,24 @@ def main():
             reserve = fetch_reserve()
             buyback = fetch_buyback()
             treasury = fetch_treasury()
+            conviction = fetch_conviction(treasury[0]["tao_usd"])
             payouts, totals, network, hl_vault, eval_sales = web.result()
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
                  len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
                  payouts[-1]["ts"] if payouts else None, len(outflows), reserve[0]["alpha_balance"], reserve[0]["total_usd"])
+        if conviction:
+            c0 = conviction[0]
+            log.info("fetched: conviction alpha=%s tao=%s usd=%s perpetual=%s",
+                     c0.get("alpha_locked"), c0.get("tao_locked"), c0.get("locked_usd"), c0.get("perpetual"))
         log.info("fetched: snapshot=%d pool_history=%d (%s..%s) burns=%d (%s..%s)", len(snap), len(hist),
                  hist[0]["ts"] if hist else None, hist[-1]["ts"] if hist else None, len(burns),
                  burns[0]["ts"] if burns else None, burns[-1]["ts"] if burns else None)
         if not hist or not burns or not payouts or not outflows or not reserve[0]["alpha_balance"] or not buyback or not treasury[0]["total_tao"] \
-                or not totals[0]["paid_to_date_usd"]:
+                or not totals[0]["paid_to_date_usd"] or not conviction or not conviction[0]["alpha_locked"]:
             raise RuntimeError("empty dataset from Taostats; refusing to clear Dune tables")
         override = os.environ.get("SANITY_OVERRIDE") == "1"  # deliberate manual run after a real, large change
         last = load_baseline()
-        cur = baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales)
+        cur = baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction)
         if eval_sales and (bad := eval_sales_check(eval_sales, last)):
             log.warning("sanity: %s", "; ".join(bad))
             if not override:
@@ -951,7 +990,8 @@ def main():
         names = [publish(n, rows) for n, rows in (
             ("taostats_sn8_snapshot", snap), ("taostats_sn8_pool_history", hist), ("taostats_sn8_alpha_burns", burns),
             ("vanta_payouts", payouts), ("vanta_payout_totals", totals), ("vanta_reserve_outflows", outflows),
-            ("vanta_buyback_events", buyback), ("vanta_reserve_snapshot", reserve), ("treasury_reserve", treasury))]
+            ("vanta_buyback_events", buyback), ("vanta_reserve_snapshot", reserve), ("treasury_reserve", treasury),
+            ("vanta_conviction_snapshot", conviction))]
         if network:
             log.info("fetched: network %s", network[0])
             names.append(publish("vanta_network_snapshot", network))

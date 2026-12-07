@@ -67,6 +67,7 @@ HEADLINES = {
     "taostats_sn8_pool_history": lambda r: {"pool_history_rows": len(r)},
     "vanta_reserve_snapshot": _one(("reserve_alpha", "alpha_balance"), ("tao_usd",) * 2),
     "treasury_reserve": _one(("treasury_tao", "total_tao")),
+    "vanta_conviction_snapshot": _one(("conviction_alpha", "alpha_locked")),
     "taostats_sn8_snapshot": _one(("alpha_price_tao",) * 2),
 }
 

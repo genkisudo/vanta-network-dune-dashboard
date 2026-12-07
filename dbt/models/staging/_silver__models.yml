@@ -56,6 +56,14 @@ models:
       - {name: netuid, data_tests: [not_null]}
       - {name: alpha, data_tests: [not_null]}
 
+  - name: stg_taostats__conviction
+    description: SN8 conviction locks, one row per run, page and coldkey. Alpha and TAO (rao ÷ 1e9).
+    data_tests:
+      - unique: {column_name: "run_id || '|' || call_seq || '|' || coldkey"}
+    columns:
+      - {name: coldkey, data_tests: [not_null]}
+      - {name: alpha_locked, data_tests: [not_null]}
+
   - name: stg_taostats__price
     description: TAO/USD price calls, two per run (after each account call).
     data_tests:
