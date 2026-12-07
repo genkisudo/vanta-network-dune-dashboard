@@ -207,6 +207,27 @@ class Treasury(_Base):
         self.assertEqual(r["total_usd"], 9200.0)
 
 
+class Conviction(_Base):
+    LOCK = {"coldkey": s.TREASURY, "hotkey": s.TREASURY, "timestamp": "2026-12-06T16:01:12.000Z", "block_number": 10,
+            "amount_locked": "990000000000000", "amount_tao": "2000000000", "conviction": "990000000000000",
+            "perpetual": True, "is_owner_hotkey": True, "is_owner_coldkey": True}
+
+    def test_keeps_the_owner_wallet_only(self):
+        other = {**self.LOCK, "coldkey": "5HMtFEQ9xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxeS8CCx",
+                 "amount_locked": "1000000000", "is_owner_coldkey": False}
+        with mock.patch.object(s, "paged", return_value=[self.LOCK, other]):
+            r = s.fetch_conviction(180.0)[0]
+        self.assertEqual(r["coldkey"], s.TREASURY)
+        self.assertEqual((r["alpha_locked"], r["tao_locked"], r["conviction"]), (990_000.0, 2.0, 990_000.0))
+        self.assertEqual((r["perpetual"], r["is_owner_hotkey"], r["is_owner_coldkey"]), (1, 1, 1))
+        self.assertEqual(r["locked_usd"], 360.0)
+        self.assertEqual(r["ts"], "2026-12-06T16:01:12Z")
+
+    def test_missing_owner_lock_is_empty(self):
+        with mock.patch.object(s, "paged", return_value=[{**self.LOCK, "coldkey": "5Other"}]):
+            self.assertEqual(s.fetch_conviction(180.0), [])
+
+
 class HLVault(_Base):
     BODY = {"name": "Vanta Net Exposure Vault", "leader": "0xabc", "leaderCommission": 0.1, "leaderFraction": 0.99,
             "apr": -0.0005, "isClosed": False, "followers": [{}, {}, {}],
@@ -357,7 +378,8 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
-                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
+                mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=None), \
@@ -377,7 +399,8 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
-                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 0.0, "total_usd": 0.0}]), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 0.0, "total_usd": 0.0, "tao_usd": 200.0}]), \
+                mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=None), \
@@ -397,7 +420,29 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
-                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
+                mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
+                mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
+                mock.patch.object(s, "fetch_hl_vault", return_value=None), \
+                mock.patch.object(s, "fetch_eval_sales", return_value=None), \
+                mock.patch.object(s, "dune") as d:
+            self.assertEqual(s.main(), 1)
+        d.assert_not_called()
+
+    def test_zero_conviction_never_touches_dune(self):
+        rows = [{"ts": "t", "block_number": 1}]
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k", "DUNE_API_KEY": "k"}), \
+                mock.patch.object(s, "load_dotenv"), mock.patch.object(s, "setup_logging"), \
+                mock.patch.object(s, "fetch_snapshot", return_value=rows), \
+                mock.patch.object(s, "fetch_pool_history", return_value=rows), \
+                mock.patch.object(s, "fetch_burns", return_value=rows), \
+                mock.patch.object(s, "fetch_vanta_payouts", return_value=[{"amount_usd": 1.0, "ts": "t"}]), \
+                mock.patch.object(s, "fetch_payout_totals", return_value=TOTALS), \
+                mock.patch.object(s, "fetch_outflows", return_value=rows), \
+                mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_buyback", return_value=rows), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
+                mock.patch.object(s, "fetch_conviction", return_value=[]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=None), \
@@ -417,13 +462,14 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
-                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
+                mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=None), \
                 mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
             self.assertEqual(s.main(), 0)
-        self.assertEqual(rep.call_count, 9)
+        self.assertEqual(rep.call_count, 10)
         self.assertNotIn("vanta_network_snapshot", [c.args[0] for c in rep.call_args_list])
 
 
@@ -439,13 +485,14 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
-                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
+                mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=([{"day": "d", "usd": 1.0}], [{"size_usd": 1}], [{"net_usd": 1.0}])), \
                 mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
             self.assertEqual(s.main(), 0)
-        self.assertEqual(rep.call_count, 12)
+        self.assertEqual(rep.call_count, 13)
         self.assertEqual([c.args[0] for c in rep.call_args_list][-3:], ["vanta_eval_sales_daily", "vanta_eval_sales_by_size", "vanta_eval_sales_totals"])
 
 
@@ -795,7 +842,7 @@ class Sanity(_Base):
     GOOD = {"payout_rows": 353, "onchain_paid_usd": 1_002_961.0, "paid_to_date_usd": 1_220_582.0, "traders_paid": 175,
             "verifiable_rewards": 353, "burns_rows": 4612, "outflows_rows": 427, "buyback_rows": 177,
             "pool_history_rows": 651, "reserve_alpha": 29_337.9, "treasury_tao": 39_389.0, "alpha_price_tao": 0.037,
-            "tao_usd": 184.0, "eval_net_usd": 596_512.74, "eval_sales": 2462}
+            "tao_usd": 184.0, "conviction_alpha": 990_000.0, "eval_net_usd": 596_512.74, "eval_sales": 2462}
 
     def cur(self, **kw):
         return {**self.GOOD, **kw}
@@ -822,7 +869,8 @@ class Sanity(_Base):
         self.assertIn("burns_rows dropped", bad[0])
 
     def test_big_moves_fail(self):
-        for k, f in (("reserve_alpha", 0.3), ("treasury_tao", 1.7), ("alpha_price_tao", 1000), ("tao_usd", 0.001)):
+        for k, f in (("reserve_alpha", 0.3), ("treasury_tao", 1.7), ("alpha_price_tao", 1000), ("tao_usd", 0.001),
+                     ("conviction_alpha", 0.3)):
             with self.subTest(k):
                 bad = s.sanity_check(self.cur(**{k: self.GOOD[k] * f}), self.GOOD)
                 self.assertTrue(bad and k in bad[0] and "moved" in bad[0], bad)
@@ -872,7 +920,8 @@ class SanityMain(_Base):
                 mock.patch.object(s, "fetch_outflows", return_value=rows), \
                 mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
-                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
+                mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=eval_sales), \
@@ -895,14 +944,14 @@ class SanityMain(_Base):
         self.run_main(payouts=[{"amount_usd": 1.0, "ts": "t"}, {"amount_usd": 2.0, "ts": "u"}])
         code, rep = self.run_main(env={"SANITY_OVERRIDE": "1"})
         self.assertEqual(code, 0)
-        self.assertEqual(rep.call_count, 9)
+        self.assertEqual(rep.call_count, 10)
         self.assertEqual(s.load_baseline()["payout_rows"], 1)
 
     def test_bad_eval_sales_skip_only_their_tables(self):
         bad = ([{"day": "d", "usd": 1.0}], [{"size_usd": 1}], [{"net_usd": 5.0, "sales": 1}])
         code, rep = self.run_main(eval_sales=bad)
         self.assertEqual(code, 0)
-        self.assertEqual(rep.call_count, 9)
+        self.assertEqual(rep.call_count, 10)
         self.assertNotIn("vanta_eval_sales_totals", [c.args[0] for c in rep.call_args_list])
         self.assertNotIn("eval_net_usd", s.load_baseline())
 
@@ -984,7 +1033,7 @@ class DbtTables(_Base):
             s.dbt_tables()
 
     def test_every_uploaded_table_has_a_spec(self):
-        self.assertEqual(len(s.TABLES), 14)
+        self.assertEqual(len(s.TABLES), 15)
         for name, (desc, schema) in s.TABLES.items():
             self.assertTrue(desc and schema, name)
 

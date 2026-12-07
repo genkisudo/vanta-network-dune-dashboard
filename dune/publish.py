@@ -57,6 +57,9 @@ QUERIES = [  # (key, query name, viz name, viz options)
         ("treasury_usd", "Treasury reserve (USD)"), ("total_tao", "Total TAO"), ("sn8_alpha_tao", "SN8 alpha (TAO value)"),
         ("other_alpha_tao", "Other alpha (TAO value)"), ("free_tao", "Free TAO"), ("tao_usd", "TAO/USD"),
         ("as_of", "As of (UTC)"))),
+    ("conviction", "Vanta conviction lock", "Locked in conviction", cols(
+        ("alpha_locked", "Alpha locked"), ("tao_locked", "TAO value"), ("locked_usd", "USD"),
+        ("conviction", "Conviction"), ("perpetual", "Perpetual"), ("as_of", "As of (UTC)"))),
     ("hl_vault", "Vanta Hyperliquid vault", "Hyperliquid vault", cols(
         ("vault_value_usd", "Vault value (USD)"), ("pnl_all_time_usd", "PnL all time (USD)"),
         ("pnl_30d_usd", "PnL 30 days (USD)"), ("pnl_24h_usd", "PnL 24 h (USD)"),
@@ -117,6 +120,8 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
      counter("deployed_usd", "Alpha deployed", "$")),
     ("tile_treasury", "treasury", "Treasury reserve",
      counter("treasury_usd", "TAO + alpha", "$")),
+    ("tile_conviction", "conviction", "Locked in conviction",
+     counter("locked_usd", "SN8 alpha locked by the owner wallet", "$")),
     ("tile_hl_value", "hl_vault", "HL vault value", counter("vault_value_usd", "Vanta Net Exposure Vault", "$")),
     ("tile_hl_pnl", "hl_vault", "HL vault PnL", counter("pnl_all_time_usd", "All time", "$")),
     ("tile_hl_commission", "hl_vault", "HL leader commission",
@@ -180,10 +185,16 @@ def load_layout():
         return json.load(fh)
 
 
+# Saved queries whose table viz is not placed on the dashboard. The data stays in the query and the
+# uploaded table; the dashboard shows the query's tile instead. conviction: USD tile only.
+DASHBOARD_TABLE_OMIT = {"conviction"}
+
+
 def widgets(ids, layout):
     """Text and visualization widgets with positions, for dashboard create/update."""
     placed = {w["query"] for w in layout["visualization_widgets"]}
-    missing = [k for k in [q[0] for q in QUERIES] + [t[0] for t in TILES] if k not in placed and k in ids]  # new queries go below everything else
+    missing = [k for k in [q[0] for q in QUERIES] + [t[0] for t in TILES]
+               if k not in placed and k in ids and k not in DASHBOARD_TABLE_OMIT]  # new queries go below everything else
     bottom = max([w["position"]["row"] + w["position"]["size_y"]
                   for w in layout["text_widgets"] + layout["visualization_widgets"]] or [0])
     viz = [{"visualization_id": ids[w["query"]]["viz_id"], "position": w["position"]} for w in layout["visualization_widgets"]]
