@@ -86,7 +86,10 @@ def gate(table, mart_rows, shadow_dir):
     cur = {**py, **HEADLINES[table](mart_rows)}
     if "payout_rows" not in cur:  # cross-source checks need the payout ledger; without it, day-on-day rules only
         cur.update(payout_rows=0, verifiable_rewards=None, paid_to_date_usd=None)
-    return s.sanity_check(cur, py)
+    bad = s.sanity_check(cur, py)
+    if msg := s.conviction_move(cur, py):  # not in MOVES: a wild lock refuses the mart, it does not abort the sync
+        bad.append(msg)
+    return bad
 
 
 def upload(table, db, shadow_dir, python_only=False):

@@ -45,6 +45,12 @@ class UploadMarts(unittest.TestCase):  # unittest needs one class; the tests the
         tr = [{"total_tao": 100.0}]
         self.assertEqual(run("treasury_reserve", tr, mart=[{"total_tao": 300.0}]), ("python", tr))  # +200%
 
+    def test_conviction_mart_far_from_python_falls_back(self):
+        py = [{"alpha_locked": 100.0}]
+        self.assertEqual(run("vanta_conviction_snapshot", py, mart=[{"alpha_locked": 10.0}]), ("python", py))
+        self.assertEqual(run("vanta_conviction_snapshot", py, mart=[{"alpha_locked": 120.0}]),
+                         ("mart", [{"alpha_locked": 120.0}]))  # +20% is inside the ±60% band
+
     def test_mart_passing_sanity_is_uploaded(self):
         others = {"vanta_payouts": [{"amount_usd": 5.0}], "vanta_payout_totals": [{"paid_to_date_usd": 9.0}]}
         self.assertEqual(run("treasury_reserve", [{"total_tao": 100.0}], mart=[{"total_tao": 101.0}], others=others),
