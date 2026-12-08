@@ -97,7 +97,7 @@ dbt Core 1.12.7 + dbt-duckdb 1.11.1 + duckdb 2.0.1 (not dbt Fusion: no DuckDB ad
 prefix (`gcloud storage cp -r` or DuckDB's `httpfs` with the CI login). DuckDB file is a build artefact, not committed:
 it can always be rebuilt from GCS.
 
-### 3. Staging models (done 2026-11-24, 12 models + 30 tests, `dbt/models/staging/`)
+### 3. Staging models (done 2026-11-24 with 12 models + 30 tests; 17 models by 2026-12-08, `dbt/models/staging/`)
 Built and checked against run `20261124T122251Z`: every number matches what the sync uploaded (352 payouts /
 $998,546.69, 4,409 burns, 418 outflows, 174 buyback events, reserve 25,181.3 α, TAO $183.7367, 647 pool-history
 rows, $1,216,168.24 all rails, 5,830 traders). Shared conversions are macros in `dbt/macros/bronze.sql`. Ported
@@ -128,12 +128,12 @@ CI job after the sync: build dbt, then compare each mart with the rows the scrip
 (written locally as NDJSON, no Dune read). Check row counts, sums of USD/alpha, max ts. Differences warn in the job
 summary; they never fail the sync. Exit criterion: 7 consecutive daily runs with exact matches.
 
-### 6. Switch over, in a few groups — mechanism built 2026-11-28 (repo variable `DBT_TABLES`, `dbt/scripts/upload_marts.py`), not enabled yet
+### 6. Switch over, in a few groups — mechanism built 2026-11-28 (repo variable `DBT_TABLES`, `dbt/scripts/upload_marts.py`), **on for `treasury_reserve` since 2026-12-07**
 Upload a table from its mart with the existing `replace_table()` (same calls, same credits). Start with a low-risk
 1-row table (`treasury_reserve`), then the other snapshot tables, and end with `vanta_payouts` and burns.
 Revert = remove the table from `DBT_TABLES`.
 **Sanity gate (2026-11-29, PR #50):** before each upload, `gate()` runs `sanity_check()` on the mart's headline
-numbers against this run's Python rows (9 tables; network, HL vault and eval sales only get the non-empty check).
+numbers against this run's Python rows (10 tables since the conviction mart, 2026-12-06; network, HL vault and eval sales only get the non-empty check).
 A failure, or a failed `dbt build` (marker `dbt_build_failed`), uploads the Python rows instead and raises an alert.
 It only catches big errors; small differences show only in the shadow comparison, after the upload.
 **Deleting the Python transforms is a separate later project:** the daily history row, the sanity baseline, the
