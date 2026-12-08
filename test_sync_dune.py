@@ -556,14 +556,23 @@ class History(_Base):
             self.assertFalse(s.append_history({"synced_at": "2026-11-24T06:20:00Z"}))
         self.assertEqual(w.call_args.kwargs["table"], "vanta_daily_history")
 
+    def test_schema_conflict_hints_at_rebuild(self):
+        with mock.patch.dict(s.os.environ, {"HISTORY_APPEND": "1"}), \
+                mock.patch.object(s, "dune", side_effect=RuntimeError("Dune POST /uploads -> HTTP 409: exists")), \
+                mock.patch.object(s, "write_step_summary") as w:
+            self.assertFalse(s.append_history({"synced_at": "2026-11-24T06:20:00Z"}))
+        self.assertIn("--rebuild-history", w.call_args.args[0])
+
     def test_rebuild_sorts_and_refuses_empty(self):
         self.assertRaises(RuntimeError, s.rebuild_history, self.dir)
         os.makedirs(os.path.join(self.dir, "2026", "11"))
         for t in ("2026-11-25T06:20:00Z", "2026-11-24T06:20:00Z"):
             with open(os.path.join(self.dir, "2026", "11", t.replace(":", "") + ".json"), "w") as f:
                 json.dump({"synced_at": t}, f)
-        with mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep:
+        with mock.patch.object(s, "replace_table", return_value="dune.ns.t") as rep, \
+                mock.patch.object(s, "dune") as d, mock.patch.object(s, "save_dune_state"):
             self.assertEqual(s.rebuild_history(self.dir), ("dune.ns.t", 2))
+        d.assert_called_once_with("DELETE", f"/uploads/{s.NS}/vanta_daily_history")  # after reading the files
         rows = rep.call_args.args[3]
         self.assertEqual([r["synced_at"] for r in rows], ["2026-11-24T06:20:00Z", "2026-11-25T06:20:00Z"])
         self.assertEqual(set(rows[0]), {c["name"] for c in s.HISTORY_SCHEMA})  # old files: missing columns -> NULL

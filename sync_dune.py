@@ -714,8 +714,12 @@ def append_history(row):
         log.info("history: appended %s to %s", row["synced_at"], HISTORY_TABLE)
         return True
     except Exception as e:
-        log.warning("history append failed: %s", e)
-        write_step_summary(str(e), heading="Daily history not appended", table=HISTORY_TABLE)
+        msg = str(e)
+        if "HTTP 409" in msg:  # Dune can't alter a table: HISTORY_SCHEMA no longer matches the table on Dune
+            msg += ("\n\nHint: HISTORY_SCHEMA probably changed. Rebuild the table from the bucket (AGENTS.md, "
+                    "\"Daily history\"): `sync_dune.py --rebuild-history <folder>`. Today's row is in the bucket.")
+        log.warning("history append failed: %s", msg)
+        write_step_summary(msg, heading="Daily history not appended", table=HISTORY_TABLE)
         return False
 
 
@@ -732,6 +736,16 @@ def rebuild_history(folder):
     rows.sort(key=lambda r: r["synced_at"])
     # exactly the schema's columns: files written before a column existed get NULL (e.g. funded_traders before 2026-11-25)
     rows = [{c["name"]: r.get(c["name"]) for c in HISTORY_SCHEMA} for r in rows]
+    # Dune can't change an existing table's columns (create -> 409), so drop it first; the rows above are the backup
+    try:
+        dune("DELETE", f"/uploads/{NS}/{HISTORY_TABLE}")
+        log.info("history: deleted %s before rebuilding", HISTORY_TABLE)
+    except RuntimeError as e:
+        if "HTTP 404" not in str(e):
+            raise
+    known = load_dune_state()
+    known.pop(HISTORY_TABLE, None)  # gone on Dune: replace_table must create it again
+    save_dune_state()
     return replace_table(HISTORY_TABLE, HISTORY_DESC, HISTORY_SCHEMA, rows, force=True), len(rows)
 
 
