@@ -119,7 +119,8 @@ Last successful run (from `sync.log`): 2026-11-03 — snapshot 1 row, pool_histo
 - `sync_dune.py` — the sync script (only code that matters).
 - `dune/` — saved dashboard queries (`*.sql`), `publish.py`, `ids.json`, `dashboard.json` (layout and text widgets). `dune/howtodune.md` is Dune's "Writing Efficient Queries" guide (docs.dune.com): use partition filters (`block_date`, `blockchain`) on big tables such as `tokens.transfers`, as `kpis.sql` does.
 - `test_publish.py` — offline tests for `dune/publish.py`.
-- `dbt/` — medallion models on DuckDB (**dbt Core 1.12 + dbt-duckdb, never dbt Fusion 2.x**; run via `dbt/dbt.sh`). Skeleton, bronze sources and 12 silver `stg_*` models with tests, source freshness checks (`dbt/dbt.sh source freshness`: warn 30 h, error 54 h) (steps 2–3 of `docs/dbt-duckdb-plan.md`); not used by the sync or CI yet. See `dbt/README.md`.
+- `dbt/` — medallion models on DuckDB (**dbt Core 1.12 + dbt-duckdb, never dbt Fusion 2.x**; run via `dbt/dbt.sh`). Bronze sources, 17 silver `stg_*` models and a gold mart per Dune table, with tests and source freshness checks (`dbt/dbt.sh source freshness`: warn 30 h, error 54 h). Used by CI for the shadow comparison and, for the tables in `DBT_TABLES` (`treasury_reserve` since 2026-12-07), for the upload. See `dbt/README.md` and "dbt" below.
+- `conviction-lock.md` — what the SN8 conviction lock is, how `vanta_conviction_snapshot` reads it (probed 2026-12-06).
 - `docs/buyback_funding.md` — on-chain trace of where the buyback TAO comes from (2026-11-26; relay activity rechecked 2026-12-01), with wallet roles, flows and open questions.
 - `docs/metrics.md` — metric definitions, the single source of truth for every dashboard number (incl. planned "Funded traders"). Update it first when a definition changes.
 - `docs/validator_api.md` — Vanta validator REST API field notes (probed 2026-11-21): endpoints, errors, sizes, freshness, matches with Vanta's metrics page.

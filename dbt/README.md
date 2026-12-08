@@ -1,6 +1,6 @@
 # dbt (medallion models on DuckDB)
 
-Plan and rules: [docs/dbt-duckdb-plan.md](../docs/dbt-duckdb-plan.md). Steps 2 (skeleton) and 3 (silver staging models) are done; gold marts are step 4.
+Plan and rules: [docs/dbt-duckdb-plan.md](../docs/dbt-duckdb-plan.md). Steps 1–5 are done (raw landing, skeleton, silver, gold marts for every Dune table, CI shadow comparison). Step 6 (switch-over) is live for `treasury_reserve` since 2026-12-07 (repo variable `DBT_TABLES`).
 
 **Engine: dbt Core 1.12 + dbt-duckdb, never dbt Fusion 2.x.** Fusion has no DuckDB adapter, and a `dbt` 2.x may be on
 your PATH. Always go through `dbt/dbt.sh`, which calls `.venv/bin/dbt` (the uv-built `.venv`; run `uv sync` first).
@@ -16,8 +16,8 @@ dbt/dbt.sh debug             # profile + DuckDB connection
 | Layer | Where | Notes |
 |---|---|---|
 | Bronze | `models/staging/_bronze__sources.yml` → files in `data/bronze/` | One untyped `json` column per raw file (`read_json_objects`), plus `filename` (holds the run folder). The CSV is read as all-VARCHAR |
-| Silver | `models/staging/` → schema `silver` | 12 `stg_*` views: cleaning only, every run kept (`run_id`), tests in `_silver__models.yml` |
-| Gold | `models/marts/` → schema `gold` | Same names/columns as the Dune tables (step 4) |
+| Silver | `models/staging/` → schema `silver` | 17 `stg_*` views: cleaning only, every run kept (`run_id`), tests in `_silver__models.yml` |
+| Gold | `models/marts/` → schema `gold` | One mart per Dune table, same names/columns (15 incl. `vanta_conviction_snapshot`), plus `kpis_payouts` |
 
 ## Build and inspect
 ```bash
