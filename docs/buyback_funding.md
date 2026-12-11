@@ -3,6 +3,17 @@
 Question: are Vanta's SN8 buybacks paid for with product revenue (evaluation fees) or with SN8 emissions?
 Data: Taostats `/v1/transfers` and `/v1/subnets/stake-events` from 2026-09-25 (the first buy) to 2026-11-26, fully paged. Each balance was read on 2026-11-26.
 
+> [!IMPORTANT]
+> **Defensible summary (checked 2026-12-11)**
+>
+> **Buyback TAO → buy SN8 alpha → move it to Vanta's miner wallet ("reserve") → deposit it as collateral in the validator's vault `5EjfvkK5…` → slashed collateral is burned from there. The bought alpha is mixed with mining emissions in the miner wallet and with other depositors' collateral in the vault.** Full trace and code references: `docs/buyback_burn_flow.md`.
+>
+> - **Buys:** the buyback wallet `5CXSLbyK…` made 170 buys (55.3k α) and sent all of it, 56.0k α in 11 transfers, to the reserve `5EBzTWPQ…` (`vanta_buyback_events`).
+> - **Burns:** the reserve sent 66.7k α to the burn coldkey `5EjfvkK5…`, which burns it. The reserve also gets mining emissions, so we can't show that the bought alpha is the alpha that gets burned.
+> - **No collateral step:** nothing in the data goes to the collateral contract or into a lock. The only lock (990k α, see `conviction-lock.md`) belongs to the owner wallet `5F6tnxzA…`; it isn't fed by buybacks and isn't burned.
+> - **Funding:** we can't prove on-chain that buybacks are paid with evaluation fees, or with emissions. Total buyback spend is 95% of Vanta's published evaluation sales and has never gone above them; about 27% of the funder's TAO comes from selling SN8 emissions (see "Conclusion").
+> - **Payouts:** mostly USDC on Base (405 payouts, $1.05M), with 30 in SN8 alpha ($98k). Buybacks don't pay traders.
+
 ## Wallets
 
 | Wallet | Role (on-chain evidence) |
