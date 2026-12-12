@@ -93,5 +93,12 @@
   },
   "tile_conviction": {
     "viz_id": 13312975
+  },
+  "sn8_payouts": {
+    "query_id": 9293122,
+    "viz_id": 13352448
+  },
+  "tile_sn8_verified": {
+    "viz_id": 13352449
   }
 }
