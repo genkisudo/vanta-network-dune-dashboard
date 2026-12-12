@@ -54,7 +54,11 @@ def summary(text, level=logging.WARNING):
 
 
 def _one(*keys):
-    return lambda r: {k: r[0].get(c) for k, c in keys}
+    def extract(r):
+        if len(r) != 1:
+            raise ValueError(f"expected 1 row, got {len(r)}")
+        return {k: r[0].get(c) for k, c in keys}
+    return extract
 
 
 # Headline numbers per table, in sync_dune.baseline_row() terms, so sync_dune.sanity_check() can judge a mart.
@@ -111,7 +115,7 @@ def upload(table, db, shadow_dir, python_only=False):
     except Exception as e:
         summary(f"**{table}**: dbt mart unusable ({str(e).splitlines()[0][:200]}); uploaded the Python rows instead.")
         rows, source = read_shadow(path), "python"
-    s.replace_table(table, desc, schema, rows)
+    s.replace_table(table, desc, schema, rows, shadow=False)
     log.info("%s: uploaded %d rows from the %s", table, len(rows), source)
     return source
 

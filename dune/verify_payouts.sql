@@ -3,7 +3,7 @@
 -- are summed per tx_hash. A tx counts as verified if on-chain USDC is within $10 of the ledger
 -- (covers rounding/fees). SN8 payouts on Bittensor aren't indexed by Dune, so they aren't checked here.
 WITH ledger AS (
-    SELECT from_hex(substr(tx_hash, 3)) AS tx_hash,
+    SELECT try(from_hex(regexp_replace(lower(tx_hash), '^0x', ''))) AS tx_hash,
            count(*) AS ledger_rows,
            sum(amount_usd) AS ledger_usd,
            max(ts) AS ts
@@ -27,9 +27,9 @@ checked AS (
     FROM ledger l
     LEFT JOIN chain c ON c.tx_hash = l.tx_hash
 )
-SELECT sum(ledger_rows) FILTER (WHERE verified) AS verified_payouts,
-       sum(ledger_rows) AS base_payouts,
-       round(100.0 * sum(ledger_rows) FILTER (WHERE verified) / sum(ledger_rows), 1) AS verified_pct,
-       round(sum(onchain_usdc) FILTER (WHERE verified)) AS verified_usd,
+SELECT coalesce(sum(ledger_rows) FILTER (WHERE verified), 0) AS verified_payouts,
+       coalesce(sum(ledger_rows), 0) AS base_payouts,
+       round(100.0 * coalesce(sum(ledger_rows) FILTER (WHERE verified), 0) / nullif(sum(ledger_rows), 0), 1) AS verified_pct,
+       round(coalesce(sum(onchain_usdc) FILTER (WHERE verified), 0)) AS verified_usd,
        max(ts) AS checked_through
 FROM checked

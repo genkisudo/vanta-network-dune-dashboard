@@ -12,7 +12,7 @@ WITH payout_stats AS (  -- one scan of the ledger for all payout KPIs
          sum(amount_usd) AS total_usd,
          avg(amount_usd) AS avg_usd,
          max(amount_usd) AS largest_usd,
-         sum(amount_usd) FILTER (WHERE ts >= now() - INTERVAL '30' DAY) AS last_30d_usd,
+         coalesce(sum(amount_usd) FILTER (WHERE ts >= now() - INTERVAL '30' DAY), 0) AS last_30d_usd,
          min(ts) AS first_payout,
          max(ts) AS last_payout,
          array_sort(array_agg(amount_usd)) AS sorted_amounts  -- for the exact median below
@@ -24,7 +24,11 @@ payout_median AS (  -- exact median (approx_percentile was ~15% off on small tab
   FROM payout_stats
 ),
 base_wallet_usdc AS (  -- USDC balance of the Base payout wallet = inflows - outflows
-  SELECT coalesce(sum(CASE WHEN "to" = 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 THEN amount ELSE -amount END), 0) AS usdc
+  SELECT coalesce(sum(CASE
+      WHEN "to" = 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 AND "from" = 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 THEN 0
+      WHEN "to" = 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 THEN amount
+      ELSE -amount
+    END), 0) AS usdc
   FROM tokens.transfers
   WHERE blockchain = 'base'
     AND block_date >= DATE '2026-03-20'  -- partition pruning; the wallet's first USDC transfer (checked 2026-11-22)

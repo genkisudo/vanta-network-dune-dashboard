@@ -16,13 +16,13 @@ _spec.loader.exec_module(um)
 
 def run(table, shadow_rows=None, mart=None, mart_error=None, python_only=False, others=None):
     """upload() with an optional shadow file (+ other tables' shadow files); returns (source, rows sent or None)."""
-    d = tempfile.mkdtemp()
-    for t, rows in {**(others or {}), **({table: shadow_rows} if shadow_rows is not None else {})}.items():
-        with open(os.path.join(d, t + ".ndjson"), "w") as f:
-            f.write("\n".join(json.dumps(r) for r in rows))
-    with mock.patch.object(um, "read_mart", return_value=mart, side_effect=mart_error), \
-            mock.patch.object(um, "summary"), mock.patch.object(s, "replace_table") as rep:
-        src = um.upload(table, "db", d, python_only)
+    with tempfile.TemporaryDirectory() as d:
+        for t, rows in {**(others or {}), **({table: shadow_rows} if shadow_rows is not None else {})}.items():
+            with open(os.path.join(d, t + ".ndjson"), "w") as f:
+                f.write("\n".join(json.dumps(r) for r in rows))
+        with mock.patch.object(um, "read_mart", return_value=mart, side_effect=mart_error), \
+                mock.patch.object(um, "summary"), mock.patch.object(s, "replace_table") as rep:
+            src = um.upload(table, "db", d, python_only)
     return src, (rep.call_args.args[3] if rep.called else None)
 
 
@@ -59,6 +59,19 @@ class UploadMarts(unittest.TestCase):  # unittest needs one class; the tests the
     def test_failed_dbt_build_uploads_python_rows(self):
         py = [{"total_tao": 1.0}]
         self.assertEqual(run("treasury_reserve", py, mart=[{"total_tao": 1.0}], python_only=True), ("python", py))
+
+    def test_multi_row_snapshot_mart_falls_back_to_python_rows(self):
+        py = [{"total_tao": 100.0}]
+        self.assertEqual(run("treasury_reserve", py, mart=[{"total_tao": 100.0}, {"total_tao": 100.0}]), ("python", py))
+
+    def test_replace_table_called_with_shadow_false(self):
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "treasury_reserve.ndjson"), "w") as f:
+                f.write(json.dumps({"total_tao": 100.0}))
+            with mock.patch.object(um, "read_mart", return_value=[{"total_tao": 100.0}]), \
+                    mock.patch.object(um, "summary"), mock.patch.object(s, "replace_table") as rep:
+                um.upload("treasury_reserve", "db", d)
+            self.assertIs(rep.call_args.kwargs.get("shadow"), False)
 
     def test_timestamps_formatted_like_the_sync(self):
         self.assertEqual(um.to_json(dt.datetime(2026, 11, 28, 6, 17, 1)), "2026-11-28T06:17:01Z")

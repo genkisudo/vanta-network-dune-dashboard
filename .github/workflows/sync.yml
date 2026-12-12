@@ -117,7 +117,7 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_SA_EMAIL }}
       - name: Copy history row to Cloud Storage
-        if: github.ref == 'refs/heads/main' && hashFiles('history_out/*.json') != ''
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('history_out/*.json') != ''
         # one immutable file per run: gs://<bucket>/vanta/daily/YYYY/MM/<synced_at>.json (the account can't overwrite or delete)
         run: |
           for f in history_out/*.json; do

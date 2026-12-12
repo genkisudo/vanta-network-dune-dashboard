@@ -103,6 +103,12 @@ class Outflows(_Base):
         out, _ = self.run_fetch([ev("unstake", TRADER, 10**9, "300-0001", "5H1"), ev("unstake", TRADER, 10**9, "300-0001", "5H2")])
         self.assertEqual(len(out), 2)
 
+    def test_none_extrinsic_id_does_not_crash(self):
+        e1 = {**ev("unstake", TRADER, 10**9, "300-0001", "5H1"), "extrinsic_id": None}
+        e2 = {**ev("unstake", TRADER, 10**9, "301-0001", "5H2"), "extrinsic_id": "301-0001"}
+        out, _ = self.run_fetch([e2, e1, dict(e1)])
+        self.assertEqual([(r["block_number"], r["extrinsic_id"]) for r in out], [(300, None), (301, "301-0001")])
+
 
 HEADER = "date_paid,amount_usd,status,network,asset,tx_hash,explorer_url,subaccount_id,subaccount_url\n"
 
@@ -335,6 +341,18 @@ class RateLimit(_Base):
         with mock.patch.object(s.requests, "get", return_value=Resp(429)):
             with self.assertRaises(RuntimeError):
                 s.taostats("/a", {})
+        self.assertEqual(self.sleeps.count(60), s.MAX_429_RETRIES)  # no wasted sleep after final attempt
+
+    def test_taostats_retries_network_error_and_5xx(self):
+        err = s.requests.ConnectionError("reset")
+        with mock.patch.object(s.requests, "get", side_effect=[err, Resp(503), Resp(200, {"data": [1]})]) as g:
+            self.assertEqual(s.taostats("/a", {}), {"data": [1]})
+        self.assertEqual(g.call_count, 3)
+        self.assertEqual(self.sleeps.count(30), 2)
+        with mock.patch.object(s.requests, "get", side_effect=s.requests.Timeout("slow")) as g:
+            with self.assertRaises(RuntimeError):
+                s.taostats("/a", {})
+        self.assertEqual(g.call_count, 3)
 
     def test_4xx_raises(self):
         with mock.patch.object(s.requests, "get", return_value=Resp(403)):
@@ -347,6 +365,23 @@ class RateLimit(_Base):
                 mock.patch.object(s.requests, "request", side_effect=[Resp(429), Resp(200, {"ok": 1})]):
             self.assertEqual(s.dune("POST", "/uploads"), {"ok": 1})
         self.assertIn(60, self.sleeps)
+
+    def test_dune_retries_network_error_and_5xx(self):
+        s._last_dune[0] = 0.0
+        err = s.requests.Timeout("timeout")
+        with mock.patch.dict(s.os.environ, {"DUNE_API_KEY": "k"}):
+            with mock.patch.object(s.requests, "request", side_effect=[err, Resp(502), Resp(200, {"ok": 1})]) as req:
+                self.assertEqual(s.dune("POST", "/uploads/ns/t/insert"), {"ok": 1})
+            self.assertEqual(req.call_count, 3)
+            self.assertEqual(self.sleeps.count(30), 2)
+            with mock.patch.object(s.requests, "request", return_value=Resp(400)) as req:
+                with self.assertRaises(RuntimeError):
+                    s.dune("POST", "/uploads")
+            self.assertEqual(req.call_count, 1)
+            with mock.patch.object(s.requests, "request", side_effect=s.requests.ConnectionError("boom")) as req:
+                with self.assertRaises(RuntimeError):
+                    s.dune("POST", "/uploads")
+            self.assertEqual(req.call_count, 3)
 
     def test_dune_gap_between_calls(self):
         s._last_dune[0] = 0.0
@@ -560,6 +595,7 @@ class History(_Base):
             [{"total_tao": 7.0, "total_usd": 1400.0}])
 
     def setUp(self):
+        super().setUp()
         self.dir = tempfile.mkdtemp()
         self.p = mock.patch.object(s, "HISTORY_OUT", self.dir)
         self.p.start()
@@ -813,10 +849,6 @@ class OptionalUpload(_Base):
         w.assert_called_once()
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class RawLanding(_Base):
     def setUp(self):
         super().setUp()
@@ -971,6 +1003,12 @@ class Sanity(_Base):
         self.assertIn("sum to", s.eval_sales_check(off, None)[0])
         down = ([{"usd": 500_000.0}], [], [{"net_usd": 500_000.0, "sales": 2000}])
         self.assertEqual(len(s.eval_sales_check(down, self.GOOD)), 2)
+        one_less = ([{"usd": 596_512.74}], [], [{"net_usd": 596_512.74, "sales": 2461}])
+        bad = s.eval_sales_check(one_less, self.GOOD)
+        self.assertEqual(len(bad), 1)
+        self.assertIn("eval_sales went down", bad[0])
+        rounding = ([{"usd": 596_512.24}], [], [{"net_usd": 596_512.24, "sales": 2462}])
+        self.assertEqual(s.eval_sales_check(rounding, self.GOOD), [])
 
     def test_baseline_roundtrip_keeps_last_values_for_skipped_fields(self):
         self.assertIsNone(s.load_baseline())  # missing file: checks skipped, no error
@@ -1099,6 +1137,15 @@ class ReplaceTable(_Base):
         self.assertTrue(os.path.exists(os.path.join(s.SHADOW_OUT, "t.ndjson")))
         self.assertFalse(os.path.exists(s.DUNE_STATE))
 
+    def test_shadow_false_does_not_overwrite_shadow_file(self):
+        os.makedirs(s.SHADOW_OUT, exist_ok=True)
+        path = os.path.join(s.SHADOW_OUT, "t.ndjson")
+        with open(path, "w") as f:
+            f.write('{"a": 999}')
+        self.assertEqual(self.calls([{"a": 1}], shadow=False), ["uploads", "clear", "insert"])
+        with open(path) as f:
+            self.assertEqual(f.read(), '{"a": 999}')
+
 
 class ParallelRaw(_Base):
     def test_raw_numbers_unique_across_threads(self):
@@ -1142,3 +1189,7 @@ class DbtTables(_Base):
                 mock.patch.object(s, "fetch_snapshot") as f:
             self.assertEqual(s.main(), 2)
         f.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

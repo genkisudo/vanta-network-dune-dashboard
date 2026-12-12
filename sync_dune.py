@@ -164,13 +164,22 @@ def taostats(path, params):
         _last_call[0] = time.time()
         stats["taostats_calls"] += 1
         t = time.time()
-        r = requests.get(BASE + path, params=params, headers={"Authorization": key, "accept": "application/json"}, timeout=60)
+        try:
+            r = requests.get(BASE + path, params=params, headers={"Authorization": key, "accept": "application/json"}, timeout=60)
+        except requests.RequestException as e:
+            if attempt < 2:
+                log.warning("Taostats %s error: %s, retrying in 30s (attempt %d)", path, e, attempt + 1)
+                time.sleep(30)
+                continue
+            raise RuntimeError(f"Taostats {path}: {e}") from e
         if time.time() - t > 20:
             log.warning("slow Taostats call %s: %.0fs", path, time.time() - t)
         if r.status_code == 429:
-            log.warning("429 from Taostats on %s, backing off 60s (attempt %d)", path, attempt + 1)
-            time.sleep(60)
-            continue
+            if attempt < MAX_429_RETRIES:
+                log.warning("429 from Taostats on %s, backing off 60s (attempt %d)", path, attempt + 1)
+                time.sleep(60)
+                continue
+            break
         if r.status_code >= 500 and attempt < 2:
             log.warning("%s from Taostats on %s, retrying in 30s", r.status_code, path)
             time.sleep(30)
@@ -207,10 +216,21 @@ def dune(method, path, **kw):
         if wait > 0:
             time.sleep(wait)
         _last_dune[0] = time.time()
-        r = requests.request(method, DUNE + path, headers=h, timeout=120, **kw)
+        try:
+            r = requests.request(method, DUNE + path, headers=h, timeout=120, **kw)
+        except requests.RequestException as e:
+            if attempt < 2:
+                log.warning("Dune %s %s error: %s, retrying in 30s (attempt %d)", method, path, e, attempt + 1)
+                time.sleep(30)
+                continue
+            raise RuntimeError(f"Dune {method} {path}: {e}") from e
         if r.status_code == 429 and attempt < MAX_429_RETRIES:
             log.warning("429 from Dune on %s %s, backing off 60s (attempt %d)", method, path, attempt + 1)
             time.sleep(60)
+            continue
+        if r.status_code >= 500 and attempt < 2:
+            log.warning("%s from Dune on %s %s, retrying in 30s (attempt %d)", r.status_code, method, path, attempt + 1)
+            time.sleep(30)
             continue
         if r.status_code >= 300:
             raise RuntimeError(f"Dune {method} {path} -> HTTP {r.status_code}: {r.text[:400]}")
@@ -250,12 +270,13 @@ def write_shadow(name, body):
         log.warning("shadow copy of %s not saved: %s", name, e)
 
 
-def replace_table(name, description, schema, rows, force=False):
+def replace_table(name, description, schema, rows, force=False, shadow=True):
     """create (only if not known to exist) -> clear -> insert. Skipped (0 calls) if the rows and schema are
     byte-identical to the last successful upload of this table. force=True (or --full) always uploads."""
     full = f"dune.{NS}.{name}"
     body = "\n".join(json.dumps(r) for r in rows).encode()
-    write_shadow(name, body)
+    if shadow:
+        write_shadow(name, body)
     if _dune_state["dry"]:
         log.info("dune %s: --no-dune, %d rows not uploaded", name, len(rows))
         return full
@@ -334,7 +355,7 @@ def fetch_outflows():
         "recipient": d["transfer_address"], "hotkey": d["hotkey"], "alpha": rao(d["alpha"]),
         "tao_value": rao(d.get("amount")), "usd_value": num(d.get("usd")), "alpha_price_tao": num(d.get("alpha_price_in_tao")),
     } for d in rows if d["action"] == "unstake" and d.get("transfer_address") and d["transfer_address"] not in INTERNAL]
-    return sorted({r["extrinsic_id"] + r["hotkey"]: r for r in out}.values(), key=lambda r: (r["block_number"], r["extrinsic_id"]))
+    return sorted({(r["extrinsic_id"] or "", r["hotkey"]): r for r in out}.values(), key=lambda r: (r["block_number"], r["extrinsic_id"] or ""))
 
 
 SN8_TX_STATE = os.path.join(HERE, "state", "sn8_payout_txs.json")  # {tx_hash: extrinsic}; a tx never changes, so look up once
@@ -893,9 +914,9 @@ def eval_sales_check(eval_sales, last):
     s = sum(r.get("usd") or 0 for r in daily)
     if abs(s - (t.get("net_usd") or 0)) > SANITY_TOL_USD:
         bad.append(f"daily eval sales sum to ${s:,.2f}, not the total ${t.get('net_usd') or 0:,.2f}")
-    for k, c in (("eval_net_usd", t.get("net_usd")), ("eval_sales", t.get("sales"))):
+    for k, c, tol in (("eval_net_usd", t.get("net_usd"), SANITY_TOL_USD), ("eval_sales", t.get("sales"), 0)):
         p = (last or {}).get(k)
-        if c is not None and p is not None and c < p - SANITY_TOL_USD:
+        if c is not None and p is not None and c < p - tol:
             bad.append(f"{k} went down: {p:,} -> {c:,}")
     return bad
 
