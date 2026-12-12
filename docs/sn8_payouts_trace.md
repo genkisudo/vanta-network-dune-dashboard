@@ -29,3 +29,14 @@ Example from the project owner: `0xf3318212…738f` (taostats.io/extrinsic/94795
 1. Where does the per-trader coldkey's stake come from? Expected: a credit from the vault `5EjfvkK5…` or `RESERVE` shortly before each tx. Checking that (stake events of each signer, ~17 Taostats calls) would close the chain "Vanta wallet → trader coldkey → trader address".
 2. Ask Vanta: who controls the signer coldkeys (trader or Vanta custody), why subaccount 2753 pays the buyback wallet, and which `RESERVE` recipients are affiliates.
 3. Trader payouts are weekly (per the project owner); the ledger dates cluster on a few days per month.
+
+## Automated check (2026-12-12, `vanta_sn8_payout_verification`)
+`sync_dune.py` now looks up each SN8 ledger tx once (`/v1/extrinsics`, cached in `state/sn8_payout_txs.json`) and matches it to `vanta_reserve_outflows`. First run (`--no-dune`, 30 ledger payouts, $98,449):
+
+| status | payouts | USD |
+|---|---|---|
+| `verified` (RESERVE funded the signer with ≥ 99% of the paid alpha in the 7 days before) | 25 | $94,163 |
+| `to_vanta_wallet` (subaccount 2753 → buyback wallet, funded by RESERVE) | 4 | $3,861 |
+| `funded_elsewhere` (subaccount 4669, 2026-10-27, signer `5DtMT4mv…` funded by other trader coldkeys) | 1 | $425 |
+
+Next: a dashboard query + tile under "Proof of Payments", next to the Base USDC check.
