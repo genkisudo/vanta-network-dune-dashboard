@@ -5,7 +5,12 @@ on:
   # GitHub's own cron below is only a backup: it has started 9-12 h late (15:33-18:12 UTC, 2026-11-23..28).
   schedule:
     - cron: "17 6 * * *"  # backup; skipped by the guard job if a run already succeeded today
-  workflow_dispatch: {}
+  workflow_dispatch:
+    inputs:
+      sanity_override:
+        description: "One run only: accept a real, large change that failed a sanity check (sets SANITY_OVERRIDE=1; the new numbers become the baseline)"
+        type: boolean
+        default: false
 
 concurrency:
   group: dune-sync
@@ -71,6 +76,7 @@ jobs:
           VALIDATOR_API_KEY: ${{ secrets.VALIDATOR_API_KEY }}
           HISTORY_APPEND: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}   # only main appends a daily history row
           DBT_TABLES: ${{ vars.DBT_TABLES }}   # tables uploaded from dbt below instead (repo variable; empty = none)
+          SANITY_OVERRIDE: ${{ inputs.sanity_override && '1' || '' }}   # manual dispatch only; Cloud Scheduler and cron never set it
         run: uv run --no-sync python sync_dune.py
       - name: dbt shadow comparison (warn only; local files, no Dune or API calls)
         # Builds the gold marts from this run's raw files and compares them row by row with what the sync sent
