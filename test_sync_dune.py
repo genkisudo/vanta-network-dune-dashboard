@@ -18,6 +18,7 @@ def setUpModule():
     s.BASELINE = os.path.join(_TMP_RAW, "last_good.json")  # never read or write the real state/last_good.json
     s.DUNE_STATE = os.path.join(_TMP_RAW, "dune_tables.json")  # nor the real Dune upload state / shadow files
     s.SHADOW_OUT = os.path.join(_TMP_RAW, "shadow_out")
+    s.SN8_TX_STATE = os.path.join(_TMP_RAW, "sn8_payout_txs.json")  # nor the real SN8 tx cache
 
 
 def tearDownModule():
@@ -363,6 +364,58 @@ class RateLimit(_Base):
 
 
 TOTALS = [{"paid_to_date_usd": 1.0}]
+
+
+def sn8_tx(signer, to, alpha_rao, when="2026-12-09T00:16:24.000Z"):
+    return {"id": "9680931-0013", "block_number": 9680931, "timestamp": when, "signer_address": signer,
+            "name": "transfer_stake", "args": {"alpha_amount": alpha_rao, "destination_coldkey": to, "origin_netuid": 8}}
+
+
+def ledger(h, network="Bittensor"):
+    return {"ts": "2026-12-09T00:29:46Z", "amount_usd": 3563.03, "network": network, "tx_hash": h, "subaccount_id": "5154"}
+
+
+def funding(to, alpha, when="2026-12-08T23:04:00Z", ext="9680600-0005"):
+    return {"ts": when, "recipient": to, "alpha": alpha, "extrinsic_id": ext}
+
+
+class SN8Verification(_Base):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(lambda: os.path.exists(s.SN8_TX_STATE) and os.remove(s.SN8_TX_STATE))
+
+    def check(self, tx, outflows):
+        return s.sn8_verification([ledger("0xa"), ledger("0xb", "Base")], {"0xa": tx} if tx else {}, outflows)
+
+    def test_verified_when_reserve_funded_the_signer(self):
+        [r] = self.check(sn8_tx("5Trader", "5Payee", 645_133_442_834), [funding("5Trader", 645.13)])
+        self.assertEqual((r["status"], r["alpha"], r["reserve_funded_alpha"], r["funding_extrinsic_id"]),
+                         ("verified", 645.133442834, 645.13, "9680600-0005"))
+
+    def test_funding_outside_window_or_too_small(self):
+        tx = sn8_tx("5Trader", "5Payee", 645_133_442_834)
+        self.assertEqual(self.check(tx, [funding("5Trader", 645.2, when="2026-11-30T00:00:00Z")])[0]["status"], "funded_elsewhere")
+        self.assertEqual(self.check(tx, [funding("5Trader", 645.2, when="2026-12-09T01:00:00Z")])[0]["status"], "funded_elsewhere")
+        self.assertEqual(self.check(tx, [funding("5Trader", 300.0)])[0]["status"], "funded_elsewhere")
+        self.assertEqual(self.check(tx, [funding("5Trader", 300.0), funding("5Trader", 346.0)])[0]["status"], "verified")
+
+    def test_other_statuses(self):
+        self.assertEqual(self.check(sn8_tx(s.RESERVE, "5Payee", 10**9), [])[0]["status"], "signed_by_reserve")
+        self.assertEqual(self.check(sn8_tx("5Trader", s.BUYBACK, 10**9), [funding("5Trader", 1.0)])[0]["status"], "to_vanta_wallet")
+        self.assertEqual(self.check(None, [])[0]["status"], "tx_not_found")
+
+    def test_lookup_once_then_cached(self):
+        resp = {"data": [sn8_tx("5Trader", "5Payee", 1)]}
+        with mock.patch.object(s, "taostats", return_value=resp) as t:
+            self.assertIn("0xa", s.fetch_sn8_txs([ledger("0xa"), ledger("0xb", "Base")]))
+            s.fetch_sn8_txs([ledger("0xa")])
+        t.assert_called_once_with("/v1/extrinsics", {"hash": "0xa", "include_args": "true"})
+
+    def test_unindexed_hash_is_retried(self):
+        with mock.patch.object(s, "taostats", return_value={"data": []}) as t:
+            self.assertEqual(s.fetch_sn8_txs([ledger("0xa")]), {})
+            s.fetch_sn8_txs([ledger("0xa")])
+        self.assertEqual(t.call_count, 2)
 
 
 class SafetyCheck(_Base):
@@ -1070,7 +1123,7 @@ class DbtTables(_Base):
             s.dbt_tables()
 
     def test_every_uploaded_table_has_a_spec(self):
-        self.assertEqual(len(s.TABLES), 15)
+        self.assertEqual(len(s.TABLES), 16)
         for name, (desc, schema) in s.TABLES.items():
             self.assertTrue(desc and schema, name)
 
