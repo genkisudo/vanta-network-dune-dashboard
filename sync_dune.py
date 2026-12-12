@@ -337,6 +337,75 @@ def fetch_outflows():
     return sorted({r["extrinsic_id"] + r["hotkey"]: r for r in out}.values(), key=lambda r: (r["block_number"], r["extrinsic_id"]))
 
 
+SN8_TX_STATE = os.path.join(HERE, "state", "sn8_payout_txs.json")  # {tx_hash: extrinsic}; a tx never changes, so look up once
+SN8_FUND_WINDOW_S = 7 * 86400  # RESERVE funds the per-trader coldkey this long before its payout tx, at most (usually ~1 h)
+SN8_FUND_TOL = 0.99            # the funding must cover the paid alpha (1% slack for rounding)
+
+
+def fetch_sn8_txs(payouts):
+    """Look up each SN8 ledger tx_hash on Taostats once (/v1/extrinsics?hash=), cached in state/: who signed it, to whom,
+    how much alpha. New SN8 payouts are ~weekly, so a normal run makes 0-5 calls; the first run makes one per tx."""
+    cache = {}
+    if os.path.exists(SN8_TX_STATE):
+        with open(SN8_TX_STATE) as fh:
+            cache = json.load(fh)
+    for h in sorted({p["tx_hash"] for p in payouts if p.get("network") == "Bittensor"} - set(cache)):
+        data = taostats("/v1/extrinsics", {"hash": h, "include_args": "true"}).get("data") or []
+        if data:  # not indexed yet: try again next run
+            cache[h] = data[0]
+    os.makedirs(os.path.dirname(SN8_TX_STATE), exist_ok=True)
+    tmp = SN8_TX_STATE + ".tmp"
+    with open(tmp, "w") as fh:
+        json.dump(cache, fh)
+    os.replace(tmp, SN8_TX_STATE)
+    return cache
+
+
+def sn8_verification(payouts, txs, outflows):
+    """One row per SN8 ledger payout. A trader payout on SN8 is two hops: RESERVE -> per-trader coldkey -> trader address,
+    and the ledger links the second hop (docs/sn8_payouts_trace.md). status:
+    verified          - the signer got >= the paid alpha from RESERVE in the 7 days before (vanta_reserve_outflows)
+    funded_elsewhere  - the signer wasn't funded by RESERVE in that window (e.g. by another trader coldkey)
+    signed_by_reserve - RESERVE sent it directly (one hop)
+    to_vanta_wallet   - the alpha went to a Vanta wallet (INTERNAL, e.g. the buyback wallet), not to an outside address
+    tx_not_found      - Taostats doesn't know the hash (yet)"""
+    rows = []
+    for p in payouts:
+        if p.get("network") != "Bittensor":
+            continue
+        e = txs.get(p["tx_hash"])
+        args = (e or {}).get("args") or {}
+        signer, recipient = (e or {}).get("signer_address"), args.get("destination_coldkey")
+        alpha = rao(args.get("alpha_amount")) if args.get("alpha_amount") is not None else None
+        tx_ts = ts(e["timestamp"]) if e else None
+        funding = []
+        if e and signer != RESERVE:
+            t1 = calendar.timegm(time.strptime(tx_ts, "%Y-%m-%dT%H:%M:%SZ"))
+            funding = [o for o in outflows if o["recipient"] == signer
+                       and 0 <= t1 - calendar.timegm(time.strptime(o["ts"], "%Y-%m-%dT%H:%M:%SZ")) <= SN8_FUND_WINDOW_S]
+        funded = sum(o["alpha"] for o in funding)
+        if not e:
+            status = "tx_not_found"
+        elif recipient in INTERNAL:
+            status = "to_vanta_wallet"
+        elif signer == RESERVE:
+            status = "signed_by_reserve"
+        elif alpha is not None and funded >= alpha * SN8_FUND_TOL:
+            status = "verified"
+        else:
+            status = "funded_elsewhere"
+        last = funding[-1] if funding else None
+        rows.append({
+            "ts": p["ts"], "amount_usd": p["amount_usd"], "subaccount_id": p["subaccount_id"], "tx_hash": p["tx_hash"],
+            "tx_ts": tx_ts, "block_number": (e or {}).get("block_number"), "extrinsic_id": (e or {}).get("id"),
+            "signer": signer, "recipient": recipient, "alpha": alpha,
+            "reserve_funded_alpha": round(funded, 9) if funding else None,
+            "funding_extrinsic_id": last["extrinsic_id"] if last else None, "funding_ts": last["ts"] if last else None,
+            "status": status,
+        })
+    return sorted(rows, key=lambda r: (r["ts"], r["tx_hash"], r["subaccount_id"] or ""))
+
+
 def fetch_buyback():
     """Every SN8 stake event of the buyback wallet. direction: buy (alpha bought with TAO),
     transfer_in (alpha received), transfer_out (alpha sent away = 'deployed'). usd = value when it settled."""
@@ -910,6 +979,10 @@ EVAL_TOTALS_SCHEMA = [col("net_usd", D, False), col("card_net_usd", D), col("cry
                       col("last_30d_usd", D), col("since", T), col("as_of", T), col("synced_at", T, False)]
 
 
+SN8_VERIFY_SCHEMA = [col("ts", T, False), col("amount_usd", D, False), col("subaccount_id", V), col("tx_hash", V, False),
+                     col("tx_ts", T), col("block_number", I), col("extrinsic_id", V), col("signer", V), col("recipient", V),
+                     col("alpha", D), col("reserve_funded_alpha", D), col("funding_extrinsic_id", V), col("funding_ts", T),
+                     col("status", V, False)]
 _EVAL_SRC = f"Self-reported by Vanta, from {TRANSPARENCY_URL}"
 # Every fully-replaced Dune table: name -> (description, schema). Shared with dbt/scripts/upload_marts.py.
 TABLES = {
@@ -925,6 +998,7 @@ TABLES = {
     "vanta_conviction_snapshot": (f"SN8 conviction lock of the subnet owner wallet {TREASURY} (Taostats /v1/subnets/conviction): alpha that cannot be unstaked, its TAO and USD value, and the conviction score. The lock is already inside the treasury balance. One lock per coldkey; this row is Vanta's.", CONVICTION_SCHEMA),
     "vanta_network_snapshot": ("Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA),
     "hl_vault_snapshot": (f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA),
+    "vanta_sn8_payout_verification": (f"Vanta SN8 (Bittensor) ledger payouts checked on-chain (Taostats): each ledger tx (2nd hop: per-trader coldkey -> trader) matched to the transfer from the miner wallet {RESERVE} that funded it (1st hop). status: verified, funded_elsewhere, signed_by_reserve, to_vanta_wallet, tx_not_found. See docs/sn8_payouts_trace.md.", SN8_VERIFY_SCHEMA),
     "vanta_eval_sales_daily": (f"Vanta evaluation sales per day (USD, card + crypto, count). {_EVAL_SRC}.", EVAL_DAILY_SCHEMA),
     "vanta_eval_sales_by_size": (f"Vanta evaluation sales by account size, lifetime (size_usd NULL = no size given by Vanta). {_EVAL_SRC}.", EVAL_SIZE_SCHEMA),
     "vanta_eval_sales_totals": (f"Vanta evaluation sales lifetime totals (net USD). {_EVAL_SRC}.", EVAL_TOTALS_SCHEMA),
@@ -1018,6 +1092,12 @@ def main():
             treasury = fetch_treasury()
             conviction = conviction_rows(treasury[0]["tao_usd"])  # [] = leave the Dune table untouched
             payouts, totals, network, hl_vault, eval_sales = web.result()
+        try:  # optional: a Taostats problem here skips only the verification table
+            sn8_verify = sn8_verification(payouts, fetch_sn8_txs(payouts), outflows)
+        except Exception as e:
+            log.warning("sn8 payout verification skipped: %s", e)
+            write_step_summary(str(e), heading="SN8 payout verification skipped", table="vanta_sn8_payout_verification")
+            sn8_verify = None
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
                  len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
                  payouts[-1]["ts"] if payouts else None, len(outflows), reserve[0]["alpha_balance"], reserve[0]["total_usd"])
@@ -1067,6 +1147,9 @@ def main():
         if hl_vault:
             log.info("fetched: hl vault %s", hl_vault[0])
             names += optional_upload("Hyperliquid vault", [("hl_vault_snapshot", hl_vault)])
+        if sn8_verify:
+            log.info("sn8 payout verification: %s", {k: sum(r["status"] == k for r in sn8_verify) for k in {r["status"] for r in sn8_verify}})
+            names += optional_upload("SN8 payout verification", [("vanta_sn8_payout_verification", sn8_verify)])
         if eval_sales:
             daily, by_size, etotals = eval_sales
             log.info("fetched: eval sales %d days, %s", len(daily), etotals[0])
