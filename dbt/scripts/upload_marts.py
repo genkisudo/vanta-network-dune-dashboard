@@ -96,7 +96,43 @@ def gate(table, mart_rows, shadow_dir):
     return bad
 
 
-def upload(table, db, shadow_dir, python_only=False):
+def dbt_mart_failures(target_dir):
+    """Map mart name -> list of failure reasons from dbt's run_results.json + manifest.json.
+    Returns None if either file is missing, unreadable, or malformed (caller falls back all marts if build failed)."""
+    try:
+        with open(os.path.join(target_dir, "run_results.json"), encoding="utf-8") as f:
+            run_results = json.load(f)
+        with open(os.path.join(target_dir, "manifest.json"), encoding="utf-8") as f:
+            manifest = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(run_results, dict) or not isinstance(run_results.get("results"), list):
+        return None
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("nodes"), dict):
+        return None
+    nodes = manifest["nodes"]
+    model_names = {uid: (n.get("name") or uid.split(".")[-1])
+                   for uid, n in nodes.items() if uid.startswith("model.") and isinstance(n, dict)}
+    failures = {}
+    for r in run_results["results"]:
+        if not isinstance(r, dict):
+            continue
+        uid, status = r.get("unique_id", ""), r.get("status")
+        if uid.startswith("model.") and status != "success":
+            name = model_names.get(uid, uid.split(".")[-1])
+            failures.setdefault(name, []).append(f"model {status}")
+        elif uid.startswith("test.") and status not in ("pass", "warn"):
+            node = nodes.get(uid) if isinstance(nodes.get(uid), dict) else {}
+            deps = (node.get("depends_on") or {}).get("nodes") or []
+            test_name = node.get("name") or uid
+            for dep in deps:
+                if dep.startswith("model."):
+                    name = model_names.get(dep, dep.split(".")[-1])
+                    failures.setdefault(name, []).append(f"test {status}: {test_name}")
+    return failures
+
+
+def upload(table, db, shadow_dir, python_only=False, dbt_failed_reasons=None):
     """-> 'mart' | 'python' | 'skipped'. Raises if the Dune upload fails."""
     desc, schema = s.TABLES[table]
     path = os.path.join(shadow_dir, table + ".ndjson")
@@ -106,6 +142,8 @@ def upload(table, db, shadow_dir, python_only=False):
     try:
         if python_only:
             raise RuntimeError("dbt build failed this run")
+        if dbt_failed_reasons:
+            raise RuntimeError("dbt build failed for mart: " + "; ".join(dbt_failed_reasons))
         rows, source = read_mart(db, table, schema), "mart"
         if not rows and read_shadow(path):
             raise RuntimeError("mart is empty but the sync had rows")
@@ -120,12 +158,29 @@ def upload(table, db, shadow_dir, python_only=False):
     return source
 
 
+def resolve_build_failures(target_dir, python_only=False, build_failed=False):
+    """-> (python_only, mart_failures). If dbt artifacts are missing/invalid when build_failed=True, falls back all."""
+    if python_only:
+        return True, {}
+    parsed = dbt_mart_failures(target_dir)
+    if parsed is None:
+        if build_failed:
+            log.warning("DBT_BUILD_FAILED=1 and dbt artifacts in %s are missing/invalid; falling back all tables to Python rows", target_dir)
+            return True, {}
+        return False, {}
+    for m, reasons in sorted(parsed.items()):
+        log.warning("dbt failure for %s: %s", m, "; ".join(reasons))
+    return False, parsed
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", required=True)
     ap.add_argument("--shadow", required=True)
-    ap.add_argument("--python-rows", action="store_true", help="dbt build failed: upload the Python rows for every table")
+    ap.add_argument("--target-dir", default=os.environ.get("DBT_TARGET_DIR", "dbt/target"),
+                    help="dbt target dir containing run_results.json and manifest.json")
+    ap.add_argument("--python-rows", action="store_true", help="force Python rows for every table")
     args = ap.parse_args()
     s.load_dotenv()
     try:
@@ -139,10 +194,12 @@ def main():
     if not os.environ.get("DUNE_API_KEY"):
         log.error("missing env var DUNE_API_KEY")
         return 2
+    python_only, mart_failures = resolve_build_failures(
+        args.target_dir, python_only=args.python_rows, build_failed=os.environ.get("DBT_BUILD_FAILED") == "1")
     done, failed = {}, []
     for t in sorted(tables):
         try:
-            done[t] = upload(t, args.db, args.shadow, args.python_rows)
+            done[t] = upload(t, args.db, args.shadow, python_only=python_only, dbt_failed_reasons=mart_failures.get(t))
         except Exception as e:
             log.exception("%s: upload failed", t)
             summary(f"**{t}**: Dune upload failed ({e}). The table may be empty until the next run.")

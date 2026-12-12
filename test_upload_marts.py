@@ -73,6 +73,96 @@ class UploadMarts(unittest.TestCase):  # unittest needs one class; the tests the
                 um.upload("treasury_reserve", "db", d)
             self.assertIs(rep.call_args.kwargs.get("shadow"), False)
 
+    def test_unrelated_mart_failure_does_not_block_healthy_mart(self):
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "manifest.json"), "w") as f:
+                json.dump({"nodes": {
+                    "model.vanta.treasury_reserve": {"name": "treasury_reserve"},
+                    "model.vanta.vanta_conviction_snapshot": {"name": "vanta_conviction_snapshot"},
+                    "test.vanta.positive_conviction": {
+                        "name": "positive_vanta_conviction_snapshot_alpha_locked",
+                        "depends_on": {"nodes": ["model.vanta.vanta_conviction_snapshot"]},
+                    },
+                }}, f)
+            with open(os.path.join(td, "run_results.json"), "w") as f:
+                json.dump({"results": [
+                    {"unique_id": "model.vanta.treasury_reserve", "status": "success"},
+                    {"unique_id": "model.vanta.vanta_conviction_snapshot", "status": "error"},
+                    {"unique_id": "test.vanta.positive_conviction", "status": "fail"},
+                ]}, f)
+            py_only, failures = um.resolve_build_failures(td, build_failed=True)
+            self.assertFalse(py_only)
+            self.assertNotIn("treasury_reserve", failures)
+            self.assertIn("vanta_conviction_snapshot", failures)
+            with tempfile.TemporaryDirectory() as sd:
+                py = [{"total_tao": 100.0}]
+                mart = [{"total_tao": 101.0}]
+                with open(os.path.join(sd, "treasury_reserve.ndjson"), "w") as f:
+                    f.write(json.dumps(py[0]))
+                with mock.patch.object(um, "read_mart", return_value=mart), \
+                        mock.patch.object(um, "summary"), mock.patch.object(s, "replace_table") as rep:
+                    src = um.upload("treasury_reserve", "db", sd, python_only=py_only,
+                                    dbt_failed_reasons=failures.get("treasury_reserve"))
+                self.assertEqual((src, rep.call_args.args[3]), ("mart", mart))
+
+    def test_failing_test_on_mart_forces_only_that_mart_to_python(self):
+        with tempfile.TemporaryDirectory() as td:
+            with open(os.path.join(td, "manifest.json"), "w") as f:
+                json.dump({"nodes": {
+                    "model.vanta.treasury_reserve": {"name": "treasury_reserve"},
+                    "test.vanta.positive_treasury": {
+                        "name": "positive_treasury_reserve_total_tao",
+                        "depends_on": {"nodes": ["model.vanta.treasury_reserve"]},
+                    },
+                }}, f)
+            with open(os.path.join(td, "run_results.json"), "w") as f:
+                json.dump({"results": [
+                    {"unique_id": "model.vanta.treasury_reserve", "status": "success"},
+                    {"unique_id": "test.vanta.positive_treasury", "status": "fail"},
+                ]}, f)
+            py_only, failures = um.resolve_build_failures(td, build_failed=True)
+            self.assertFalse(py_only)
+            self.assertEqual(failures["treasury_reserve"], ["test fail: positive_treasury_reserve_total_tao"])
+            with tempfile.TemporaryDirectory() as sd:
+                py = [{"total_tao": 100.0}]
+                with open(os.path.join(sd, "treasury_reserve.ndjson"), "w") as f:
+                    f.write(json.dumps(py[0]))
+                with mock.patch.object(um, "read_mart", return_value=[{"total_tao": 101.0}]), \
+                        mock.patch.object(um, "summary"), mock.patch.object(s, "replace_table") as rep:
+                    src = um.upload("treasury_reserve", "db", sd, python_only=py_only,
+                                    dbt_failed_reasons=failures.get("treasury_reserve"))
+                self.assertEqual((src, rep.call_args.args[3]), ("python", py))
+
+    def test_missing_or_corrupt_run_results_with_build_failed_falls_back_all(self):
+        with tempfile.TemporaryDirectory() as td:
+            py_only, failures = um.resolve_build_failures(td, build_failed=True)
+            self.assertTrue(py_only)
+            self.assertEqual(failures, {})
+            with open(os.path.join(td, "run_results.json"), "w") as f:
+                f.write("{not valid json")
+            with open(os.path.join(td, "manifest.json"), "w") as f:
+                f.write("{}")
+            py_only2, _ = um.resolve_build_failures(td, build_failed=True)
+            self.assertTrue(py_only2)
+
+    def test_read_mart_real_duckdb_integration(self):
+        try:
+            import duckdb
+        except ImportError:
+            self.skipTest("duckdb not installed")
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "test.duckdb")
+            con = duckdb.connect(db)
+            try:
+                con.execute("create schema gold")
+                con.execute("create table gold.sample (b decimal(18, 2), a timestamp, extra varchar)")
+                con.execute("insert into gold.sample values (12.50, timestamp '2026-12-12 06:00:00', 'ignored')")
+            finally:
+                con.close()
+            schema = [{"name": "a"}, {"name": "b"}]
+            rows = um.read_mart(db, "sample", schema)
+            self.assertEqual(rows, [{"a": "2026-12-12T06:00:00Z", "b": 12.5}])
+
     def test_timestamps_formatted_like_the_sync(self):
         self.assertEqual(um.to_json(dt.datetime(2026, 11, 28, 6, 17, 1)), "2026-11-28T06:17:01Z")
 
