@@ -46,5 +46,6 @@ select
 from (
     select filename, json, unnest(cast(json -> '$.body.data' as json[])) as d
     from read_json_objects('{{ pattern }}', filename=true)
+    where {{ not_local('filename') }}
 )
 {% endif %}

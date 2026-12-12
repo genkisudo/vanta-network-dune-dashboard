@@ -84,23 +84,28 @@ jobs:
         if: always() && hashFiles('shadow_out/*.ndjson') != ''
         continue-on-error: true
         run: |
-          touch dbt_build_failed   # removed only after a clean build; the upload step then trusts the marts
-          dbt/scripts/shadow_bronze.sh
-          BRONZE_PATH="$GITHUB_WORKSPACE/shadow_bronze" DBT_TARGET=prod dbt/dbt.sh build --select +path:models/marts \
-            && rm dbt_build_failed \
-            || echo "::warning::dbt build had errors; comparing the marts that were built"
-          uv run --no-sync python dbt/scripts/shadow_compare.py --db dbt/prod.duckdb --shadow shadow_out
+          touch dbt_build_failed   # removed only after a clean build; upload_marts.py inspects run_results.json on failure
+          rm -f dbt/target/run_results.json   # never reuse stale results if shadow_bronze.sh or dbt build crashes early
+          if dbt/scripts/shadow_bronze.sh; then
+            BRONZE_PATH="$GITHUB_WORKSPACE/shadow_bronze" DBT_TARGET=prod dbt/dbt.sh build --select +path:models/marts \
+              && rm dbt_build_failed \
+              || echo "::warning::dbt build had errors; comparing the marts that were built"
+            uv run --no-sync python dbt/scripts/shadow_compare.py --db dbt/prod.duckdb --shadow shadow_out
+          else
+            echo "::warning::shadow_bronze.sh failed; skipping dbt build and shadow comparison"
+          fi
       - name: Upload dbt-sourced tables (DBT_TABLES)
         # Step 6 of docs/dbt-duckdb-plan.md. Only tables the sync published this run (shadow file present); a broken
-        # or empty mart, a mart failing the sanity gate, or a failed dbt build (marker file) uploads the Python rows
-        # instead. Not continue-on-error: a failed upload must show.
+        # or empty mart, a mart failing the sanity gate, or a failed mart/test in dbt/target/run_results.json uploads
+        # the Python rows instead (or all marts if DBT_BUILD_FAILED=1 and run_results.json is missing/unreadable).
+        # Not continue-on-error: a failed upload must show.
         if: always() && vars.DBT_TABLES != '' && hashFiles('shadow_out/*.ndjson') != ''
         env:
           DUNE_API_KEY: ${{ secrets.DUNE_API_KEY }}
           DBT_TABLES: ${{ vars.DBT_TABLES }}
         run: |
-          uv run --no-sync python dbt/scripts/upload_marts.py --db dbt/prod.duckdb --shadow shadow_out \
-            $( [ -f dbt_build_failed ] && echo --python-rows )
+          DBT_BUILD_FAILED=$( [ -f dbt_build_failed ] && echo 1 || echo 0 ) \
+            uv run --no-sync python dbt/scripts/upload_marts.py --db dbt/prod.duckdb --shadow shadow_out --target-dir dbt/target
       - name: Save state
         # always, also after a failed sync: state/dune_tables.json must match what is on Dune now (a table cleared
         # by a failed run is dropped from it, so the next run re-uploads it instead of skipping it as unchanged).
@@ -117,7 +122,7 @@ jobs:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
           service_account: ${{ vars.GCP_SA_EMAIL }}
       - name: Copy history row to Cloud Storage
-        if: github.ref == 'refs/heads/main' && hashFiles('history_out/*.json') != ''
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('history_out/*.json') != ''
         # one immutable file per run: gs://<bucket>/vanta/daily/YYYY/MM/<synced_at>.json (the account can't overwrite or delete)
         run: |
           for f in history_out/*.json; do

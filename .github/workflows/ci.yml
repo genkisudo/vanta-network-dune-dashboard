@@ -23,7 +23,7 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0   # Python 3.12 from .python-version, packages from uv.lock
         with:
           enable-cache: true
-      - run: uv sync --locked --no-group dbt   # --locked: fail if uv.lock is out of date with pyproject.toml
+      - run: uv sync --locked   # --locked: fail if uv.lock is out of date with pyproject.toml
       - name: Lint (ruff, errors only; rules in ruff.toml)
         run: uv run --no-sync ruff check --output-format github .
       - name: Tests (offline, mocked)
@@ -31,3 +31,5 @@ jobs:
       - name: Dashboard publish dry run (0 Dune calls)
         # builds every query, viz, tile and the full dashboard layout without calling the dune CLI
         run: uv run --no-sync python dune/publish.py --dry-run --viz --dashboard
+      - name: dbt build (offline bronze fixtures)
+        run: BRONZE_PATH="$GITHUB_WORKSPACE/dbt/fixtures" DBT_TARGET=dev dbt/dbt.sh build
