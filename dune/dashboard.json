@@ -10,7 +10,7 @@
       }
     },
     {
-      "text": "# Vanta Network\n***\n### The next-gen, decentralized trading platform built on Bittensor to fund skilled traders. \n\nUp to 100% profit split | \nScaled funding up to  $1M \n\n\n> [Website](https://t.co/1Xbut3uWc8) • [Vanta on X](https://x.com/VantaTrading) • \n[Vanta's Founder on X](https://x.com/0xarrash) • ",
+      "text": "# Vanta Network\n***\n### The next-gen, decentralized trading platform built on Bittensor to fund skilled traders. \n\nUp to 100% profit split | \nScaled funding up to  $1M \n\n\n> [Website](https://t.co/1Xbut3uWc8) \u2022 [Vanta on X](https://x.com/VantaTrading) \u2022 \n[Vanta's Founder on X](https://x.com/0xarrash) \u2022 ",
       "position": {
         "row": 0,
         "col": 1,
@@ -37,7 +37,7 @@
       "text": "## Evaluation Sales\n---\n**Evaluation sales** = Vanta's net sales of trader evaluations since 2026-02-25, card and crypto, as self-reported on its [transparency page](https://www.vantatrading.io/transparency) (not verifiable on-chain). Synced daily; the current week is partial."
     },
     {
-      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha × pool price × TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`.\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.\n- **Locked in conviction** = SN8 alpha the owner wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` has locked to its own hotkey (Taostats). The lock is already inside the treasury. Perpetual: it cannot be unstaked, and the conviction score equals the locked alpha. USD = locked TAO × TAO/USD. Other wallets' locks are not included.",
+      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha \u00d7 pool price \u00d7 TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`.\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.\n- **Locked in conviction** = SN8 alpha the owner wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` has locked to its own hotkey (Taostats). The lock is already inside the treasury. Perpetual: it cannot be unstaked, and the conviction score equals the locked alpha. USD = locked TAO \u00d7 TAO/USD. Other wallets' locks are not included.",
       "position": {
         "row": 44,
         "col": 0,
@@ -73,7 +73,7 @@
       }
     },
     {
-      "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer. Base USDC payouts are verified against on-chain transfers from Vanta's payout wallet (`0xdfbe…1ab3`).\n\n**Verification, largest payouts and live feed below.**",
+      "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer. Base USDC payouts are verified against on-chain transfers from Vanta's payout wallet (`0xdfbe\u20261ab3`). SN8 payouts on Bittensor are traced in two hops: Vanta's miner wallet (`5EBzTWPQ\u2026`) \u2192 a per-trader wallet \u2192 the trader; both transactions are linked.\n\n**Verification, largest payouts and live feed below.**",
       "position": {
         "row": 92,
         "col": 0,
@@ -293,7 +293,7 @@
     {
       "query": "top_payouts",
       "position": {
-        "row": 102,
+        "row": 114,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -302,7 +302,7 @@
     {
       "query": "last_payouts",
       "position": {
-        "row": 110,
+        "row": 122,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -315,6 +315,24 @@
         "col": 4,
         "size_x": 2,
         "size_y": 4
+      }
+    },
+    {
+      "query": "tile_sn8_verified",
+      "position": {
+        "row": 102,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 4
+      }
+    },
+    {
+      "query": "sn8_payouts",
+      "position": {
+        "row": 106,
+        "col": 0,
+        "size_x": 6,
+        "size_y": 8
       }
     }
   ]

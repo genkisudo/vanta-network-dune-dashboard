@@ -79,6 +79,10 @@ QUERIES = [  # (key, query name, viz name, viz options)
         ("verified_payouts", "Payouts verified on Base"), ("verified_usd", "Verified (USD)"),
         ("verified_pct", "Verified (%)"), ("checked_through", "Checked through (UTC)"),
         hidden=("base_payouts",))),
+    ("sn8_payouts", "Vanta SN8 payouts on Bittensor", "Payouts in SN8 on Bittensor", cols(
+        ("ts", "Paid (UTC)"), ("amount_usd", "USD"), ("alpha", "SN8 α"), ("status", "Status"),
+        ("subaccount_id", "Subaccount"), ("funding_tx", "From miner wallet (hop 1)"), ("payout_tx", "To trader (hop 2)"),
+        hidden=("verified_usd", "verified_payouts", "sn8_payouts"))),
     ("eval_sales", "Vanta evaluation sales", "Evaluation sales", cols(
         ("net_usd", "Net sales (USD, lifetime)"), ("sales", "Evaluations sold"), ("card_net_usd", "Card, net (USD)"),
         ("crypto_usd", "Crypto (USD)"), ("last_30d_usd", "Last 30 days (USD)"), ("avg_sale_usd", "Average sale (USD)"),
@@ -130,6 +134,8 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
      counter("net_usd", "Sales of evaluations, net, self-reported", "$")),
     ("tile_verified", "verify_payouts", "Payouts in USDC on Base",
      counter("verified_usd", "Base USDC ledger payouts matched to on-chain transfers", "$")),
+    ("tile_sn8_verified", "sn8_payouts", "Payouts in SN8 on Bittensor",
+     counter("verified_usd", "SN8 ledger payouts traced to Vanta's miner wallet", "$")),
     ("tile_traders", "network", "Total traders", counter("total_traders", "Incl. eliminated")),
     ("tile_funded", "network", "Funded traders",
      counter("funded_traders", "Ever funded, incl. eliminated")),
