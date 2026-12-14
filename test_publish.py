@@ -41,7 +41,7 @@ class Publish(unittest.TestCase):
 
     def test_first_run_creates_everything_once(self):
         self.run_main()
-        self.assertEqual(len(self.calls), 44)  # 2026-12-12: +3 sn8_payouts (query, table, tile); 2026-12-06: +3 conviction (query, table, tile)
+        self.assertEqual(len(self.calls), 53)  # +9 locks_burns (3 queries, 3 vizzes, 3 tiles); 2026-12-12: +3 sn8_payouts
         self.assertEqual(self.calls[-2:], [("dashboard", "create"), ("dashboard", "update")])
         ids = p.read_json(self.tmp)
         self.assertEqual(set(ids), {"kpis", "network", "top_payouts", "last_payouts", "dashboard_id", "dashboard_url",
@@ -50,13 +50,15 @@ class Publish(unittest.TestCase):
                                     "treasury", "tile_treasury", "conviction", "tile_conviction", "payouts_weekly",
                                     "hl_vault", "tile_hl_value", "tile_hl_pnl", "tile_hl_commission",
                                     "eval_sales", "eval_sales_weekly", "tile_eval_sales",
-                                    "verify_payouts", "tile_verified", "sn8_payouts", "tile_sn8_verified"})
+                                    "verify_payouts", "tile_verified", "sn8_payouts", "tile_sn8_verified",
+                                    "locks_burns", "locks_burns_monthly", "burns_monthly",
+                                    "tile_locked_burned", "tile_locked_burned_30d", "tile_pct_max_supply"})
 
     def test_tiles_are_counters_on_existing_queries(self):
         self.run_main()
         ids = p.read_json(self.tmp)
         tiles = [a for a in self.full if a[:2] == ("viz", "create") and "counter" in a]
-        self.assertEqual(len(tiles), 16)
+        self.assertEqual(len(tiles), 19)
         got = {(a[a.index("--query-id") + 1], json.loads(a[a.index("--options") + 1])["counterColName"]) for a in tiles}
         self.assertEqual(got, {(str(ids["kpis"]["query_id"]), "total_usd"), (str(ids["kpis"]["query_id"]), "paid_all_rails_usd"), (str(ids["kpis"]["query_id"]), "reserve_usd"),
                                (str(ids["network"]["query_id"]), "total_traders"),
@@ -64,12 +66,13 @@ class Publish(unittest.TestCase):
                                (str(ids["sn8_payouts"]["query_id"]), "verified_usd"),
                                (str(ids["network"]["query_id"]), "funded_traders"),
                                (str(ids["network"]["query_id"]), "volume_30d_usd_bn"),
-                               (str(ids["buyback"]["query_id"]), "received_usd"), 
+                               (str(ids["buyback"]["query_id"]), "received_usd"),
                                (str(ids["buyback"]["query_id"]), "deployed_usd"),
                                (str(ids["treasury"]["query_id"]), "treasury_usd"),
                                (str(ids["conviction"]["query_id"]), "locked_usd"),
                                (str(ids["verify_payouts"]["query_id"]), "verified_usd"),
-                               *((str(ids["hl_vault"]["query_id"]), c) for c in ("vault_value_usd", "pnl_all_time_usd", "leader_commission_pct"))})
+                               *((str(ids["hl_vault"]["query_id"]), c) for c in ("vault_value_usd", "pnl_all_time_usd", "leader_commission_pct")),
+                               *((str(ids["locks_burns"]["query_id"]), c) for c in ("locked_and_burned_usd", "increase_30d_usd", "pct_of_max_supply"))})
 
     def test_labels_match_the_audit(self):
         kpis = next(q for q in p.QUERIES if q[0] == "kpis")
@@ -108,7 +111,7 @@ class Publish(unittest.TestCase):
         self.run_main("tiles")
         self.assertEqual(self.calls, [])  # already created: nothing to do
         self.run_main("tiles", "--viz")
-        self.assertEqual(self.calls, [("viz", "update")] * 16)
+        self.assertEqual(self.calls, [("viz", "update")] * 19)
 
     def test_tiles_added_to_existing_ids(self):
         self.run_main()
@@ -132,7 +135,7 @@ class Publish(unittest.TestCase):
         self.run_main()
         self.calls.clear()
         self.run_main()
-        self.assertEqual(self.calls, [("query", "update")] * 13)
+        self.assertEqual(self.calls, [("query", "update")] * 16)
 
     def test_single_key_update(self):
         self.run_main()
@@ -161,7 +164,7 @@ class Publish(unittest.TestCase):
         viz = json.loads(args[args.index("--visualization-widgets") + 1])
         self.assertEqual(text[0]["text"], "# Vanta Network")
         self.assertEqual(viz[0]["position"]["row"], 8)
-        self.assertEqual(len(viz), 28)  # queries missing from the layout are appended below; conviction's table viz is not
+        self.assertEqual(len(viz), 34)  # queries missing from the layout are appended below; conviction's table viz is not
         self.assertTrue(all(w["position"]["row"] >= 16 for w in viz[1:]))
 
     def test_pull_dashboard_saves_live_layout(self):

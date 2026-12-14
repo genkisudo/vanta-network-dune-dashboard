@@ -75,6 +75,23 @@ models:
       - {name: locked_usd, data_type: double}
       - {name: synced_at, data_type: timestamp}
 
+  - name: vanta_conviction_history
+    description: Daily SN8 conviction lock history of the treasury (subnet owner) wallet (mirrors fetch_conviction_history). 0 rows when bronze has no history file yet.
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 0}}
+    columns:
+      - {name: ts, data_type: timestamp, data_tests: [not_null]}
+      - {name: block_number, data_type: bigint, data_tests: [not_null, unique]}
+      - {name: coldkey, data_type: varchar, data_tests: [not_null]}
+      - {name: hotkey, data_type: varchar}
+      - {name: alpha_locked, data_type: double, data_tests: [not_null]}
+      - {name: tao_locked, data_type: double}
+      - {name: conviction, data_type: double}
+      - {name: perpetual, data_type: integer}
+      - {name: is_owner_hotkey, data_type: integer}
+      - {name: is_owner_coldkey, data_type: integer}
+
   - name: treasury_reserve
     description: Treasury wallet free TAO + alpha on all subnets, 1 row (mirrors fetch_treasury).
     config: {contract: {enforced: true}}

@@ -601,6 +601,37 @@ def conviction_rows(tao_usd):
     return []
 
 
+def fetch_conviction_history():
+    """Daily SN8 conviction lock history of the subnet owner wallet (TREASURY), deduplicated by block_number."""
+    rows = paged("/v1/subnets/conviction/history", {"netuid": NETUID, "coldkey": TREASURY, "order_dir": "asc"})
+    out = [{
+        "ts": ts(d.get("timestamp")), "block_number": d["block_number"],
+        "coldkey": d["coldkey"], "hotkey": d.get("hotkey"),
+        "alpha_locked": rao(d.get("amount_locked")), "tao_locked": rao(d.get("amount_tao")),
+        "conviction": rao(d.get("conviction")),
+        "perpetual": int(bool(d.get("perpetual"))),
+        "is_owner_hotkey": int(bool(d.get("is_owner_hotkey"))),
+        "is_owner_coldkey": int(bool(d.get("is_owner_coldkey"))),
+    } for d in rows if d.get("coldkey") == TREASURY and d.get("amount_locked") not in (None, "")]
+    return sorted({r["block_number"]: r for r in out}.values(), key=lambda r: r["block_number"])
+
+
+def conviction_history_rows():
+    """Owner conviction history, or [] so the caller leaves vanta_conviction_history untouched on error/empty."""
+    try:
+        rows = fetch_conviction_history()
+    except Exception as e:
+        log.warning("conviction history fetch failed, leaving vanta_conviction_history untouched: %s", e)
+        write_step_summary(str(e), heading="Conviction history skipped", table="vanta_conviction_history")
+        return []
+    if rows:
+        return rows
+    log.warning("conviction history: empty, leaving vanta_conviction_history untouched")
+    write_step_summary("no SN8 conviction history rows for the treasury wallet",
+                       heading="Conviction history skipped", table="vanta_conviction_history")
+    return []
+
+
 def fetch_treasury():
     """1 row: total balance of the TREASURY wallet in TAO and USD (free TAO + alpha on every subnet)."""
     a = taostats(f"/v1/accounts/{TREASURY}", {})["data"][0]
@@ -1016,6 +1047,9 @@ CONVICTION_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("co
                      col("alpha_locked", D, False), col("tao_locked", D), col("conviction", D),
                      col("perpetual", B), col("is_owner_hotkey", B), col("is_owner_coldkey", B),
                      col("tao_usd", D), col("locked_usd", D), col("synced_at", T)]
+CONVICTION_HISTORY_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("coldkey", V, False), col("hotkey", V),
+                             col("alpha_locked", D, False), col("tao_locked", D), col("conviction", D),
+                             col("perpetual", B), col("is_owner_hotkey", B), col("is_owner_coldkey", B)]
 HL_VAULT_SCHEMA = [col("vault_address", V, False), col("name", V), col("leader", V)] + [col(c, D) for c in (
     "account_value_usd", "pnl_all_time_usd", "pnl_30d_usd", "pnl_7d_usd", "pnl_24h_usd", "volume_all_time_usd",
     "leader_commission", "leader_fraction", "apr")] + [col("is_closed", B), col("as_of", T), col("synced_at", T)]
@@ -1043,6 +1077,7 @@ TABLES = {
     "vanta_reserve_snapshot": ("Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA),
     "treasury_reserve": (f"Total balance of Vanta wallet {TREASURY} in TAO and USD (Taostats): free TAO + alpha on all subnets.", TREASURY_SCHEMA),
     "vanta_conviction_snapshot": (f"SN8 conviction lock of the subnet owner wallet {TREASURY} (Taostats /v1/subnets/conviction): alpha that cannot be unstaked, its TAO and USD value, and the conviction score. The lock is already inside the treasury balance. One lock per coldkey; this row is Vanta's.", CONVICTION_SCHEMA),
+    "vanta_conviction_history": (f"Daily SN8 conviction lock history of the subnet owner wallet {TREASURY} (Taostats /v1/subnets/conviction/history): alpha locked, TAO value, conviction score and perpetual flag over time.", CONVICTION_HISTORY_SCHEMA),
     "vanta_network_snapshot": ("Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA),
     "hl_vault_snapshot": (f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of depositor profits). Depositor count is not stored.", HL_VAULT_SCHEMA),
     "vanta_sn8_payout_verification": (f"Vanta SN8 (Bittensor) ledger payouts checked on-chain (Taostats): each ledger tx (2nd hop: per-trader coldkey -> trader) matched to the transfer from the miner wallet {RESERVE} that funded it (1st hop). status: verified, funded_elsewhere, signed_by_reserve, to_vanta_wallet, tx_not_found. See docs/sn8_payouts_trace.md.", SN8_VERIFY_SCHEMA),
@@ -1138,6 +1173,7 @@ def main():
             buyback = fetch_buyback()
             treasury = fetch_treasury()
             conviction = conviction_rows(treasury[0]["tao_usd"])  # [] = leave the Dune table untouched
+            conviction_history = conviction_history_rows()  # [] = leave the Dune table untouched
             payouts, totals, network, hl_vault, eval_sales = web.result()
         try:  # optional: a Taostats problem here skips only the verification table
             # Verification sees every ledger row, including EXCLUDED_PAYOUT_SUBACCOUNTS (status to_vanta_wallet).
@@ -1189,6 +1225,8 @@ def main():
             ("vanta_buyback_events", buyback), ("vanta_reserve_snapshot", reserve), ("treasury_reserve", treasury)]
         if conviction:  # a miss leaves the last good row; never clear the table
             tables.append(("vanta_conviction_snapshot", conviction))
+        if conviction_history:  # optional: a miss leaves the last good history; never clear the table
+            tables.append(("vanta_conviction_history", conviction_history))
         names = [publish(n, rows) for n, rows in tables]
         if network:
             log.info("fetched: network %s", network[0])
