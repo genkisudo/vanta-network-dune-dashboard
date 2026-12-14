@@ -9,40 +9,52 @@ Dune doesn't index Bittensor, so a small Python sync pulls the data from APIs an
 
 ```mermaid
 flowchart LR
-  V[vantatrading.io/verify<br/>payouts.csv + verify.json totals] --> S
-  T[Taostats API<br/>SN8 pool, burns, reserve] --> S
+  V[vantatrading.io<br/>payouts.csv, verify.json,<br/>api/transparency] --> S
+  T[Taostats API<br/>SN8 pool, burns, reserve,<br/>conviction, extrinsics] --> S
   VA[Vanta validator API<br/>traders, 30-day volume] --> S
-  S[sync_dune.py<br/>GitHub Actions, daily 06:30 UTC<br/>via Cloud Scheduler] -->|full replace| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
+  HL[Hyperliquid API<br/>vaultDetails] --> S
+  S[sync_dune.py<br/>GitHub Actions, daily 06:30 UTC<br/>via Cloud Scheduler] -->|Python-sourced tables| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
+  S -->|raw_out + seed| DBT[dbt Core + DuckDB in CI<br/>bronze → silver → gold<br/>shadow compare + upload_marts.py]
+  DBT -->|DBT_TABLES<br/>with Python fallback| D
   B[(Dune native Base data<br/>USDC payout wallet)] --> Q
   D --> Q[dune/*.sql saved queries]
   Q --> DB[Dune dashboard]
   P[dune/publish.py] -.creates / updates.-> Q
-  S -->|raw API responses,<br/>burns seed, history row| G[(Cloud Storage<br/>vanta-dune-history-raw)]
-  G -.read-only copy.-> DBT[dbt Core + DuckDB<br/>bronze → silver → gold<br/>in development, not live]
+  S -->|raw API responses,<br/>seeds, history row| G[(Cloud Storage<br/>vanta-dune-history-raw)]
 ```
+
+17 fully-replaced tables plus 1 append-only history table (**18 tables total**):
 
 | Dune table | Contents | Source |
 |---|---|---|
 | `vanta_payouts` | On-chain trader payouts in USD (first on-chain row 2026-06-30; subaccount 2753 excluded) | `verify/payouts.csv` |
 | `vanta_payout_totals` | Vanta's lifetime payout total, on-chain + bank (Stripe), with payout counts per rail | `verify.json` |
+| `vanta_sn8_payout_verification` | Per-row on-chain verification of SN8 (Bittensor) ledger payouts (2-hop trace from reserve) | Taostats `/v1/extrinsics` + outflows |
 | `vanta_reserve_snapshot` | Current reserve: SN8 alpha, free TAO, USD value | Taostats `/v1/accounts`, `/v1/price` |
 | `vanta_reserve_outflows` | SN8 alpha transfers out of the reserve, internal wallets excluded (treasury movements, not payouts) | Taostats `/v1/subnets/stake-events` |
 | `treasury_reserve` | Total balance of Vanta wallet `5F6tnxzA…jw8y`: free TAO, SN8 and other alpha in TAO, USD value | Taostats `/v1/accounts`, `/v1/price` |
+| `vanta_conviction_snapshot` | Owner wallet SN8 conviction lock (perpetual alpha locked, TAO and USD value; already inside treasury) | Taostats `/v1/subnets/conviction` |
+| `vanta_conviction_history` | Daily SN8 conviction lock history of the owner wallet (feeds the SN8 Token Locks & Burns hero section) | Taostats `/v1/subnets/conviction/history` |
 | `taostats_sn8_snapshot` | Latest pool state and 24h market stats | Taostats `/v1/subnets/pools*` |
 | `taostats_sn8_pool_history` | Daily pool snapshots | Taostats `/v1/subnets/pools/history` |
 | `taostats_sn8_alpha_burns` | Every SN8 `burn_alpha` call | Taostats `/v1/subnets/burns` |
 | `vanta_buyback_events` | Every SN8 stake event of the buyback wallet (buys, transfers in/out) | Taostats `/v1/subnets/stake-events` |
-| `vanta_daily_history` | Append-only: one row per day (SN8 price, reserve, treasury, payouts, traders, volume), also copied to Google Cloud Storage | The same run's numbers |
-| `vanta_network_snapshot` | Total traders (eliminated included) and 30-day trading volume (USD) | Validator `/collateral/`, `/miner-positions?tier=0` |
+| `vanta_network_snapshot` | Total traders, funded traders (eliminated included), and 30-day trading volume (USD) | Validator `/collateral/`, `/eliminations`, `/miner-positions?tier=0` |
+| `hl_vault_snapshot` | Vanta Net Exposure Vault on Hyperliquid: account value, PnL, volume, leader commission | Hyperliquid `POST /info` (`vaultDetails`) |
+| `vanta_eval_sales_daily` | Daily evaluation sales (USD, card/crypto, count; self-reported by Vanta) | `vantatrading.io/api/transparency` |
+| `vanta_eval_sales_by_size` | Lifetime evaluation sales by account size (self-reported) | `vantatrading.io/api/transparency` |
+| `vanta_eval_sales_totals` | Lifetime evaluation sales totals (net USD, card/crypto, 30d; self-reported) | `vantatrading.io/api/transparency` |
+| `vanta_daily_history` | **Append-only:** one row per day (SN8 price, reserve, treasury, conviction lock, payouts, traders, volume), also copied to GCS | The same run's numbers |
 
-Every run fully replaces each table, so a rerun never duplicates rows. The exception is `vanta_daily_history`, which only grows; read it with `dune/history.sql` (latest row per day). The run stops before touching Dune if a fetch comes back empty. The dashboard's reserve figure adds the USDC held by the Base payout wallet, read from Dune's native Base data in `dune/kpis.sql`.
+Every run fully replaces each table (skipping unchanged tables via SHA-256 hash), so a rerun never duplicates rows. The exception is `vanta_daily_history`, which only grows; read it with `dune/history.sql` (latest row per day). The run stops before touching Dune if a required fetch comes back empty or fails a sanity check. The dashboard's reserve figure adds the USDC held by the Base payout wallet, read from Dune's native Base data in `dune/kpis.sql`.
 
 ## Where each dashboard number comes from
 
-There are five sources. **Taostats** is a Bittensor block explorer API: it covers everything held or moved on Bittensor (SN8 alpha, TAO). The **Vanta validator API** is Vanta's own trading-network API: it covers traders and trading activity. Neither one has the payouts or the Base USDC. Vanta's **transparency feed** has the evaluation sales (self-reported).
+There are five sources. **Taostats** is a Bittensor block explorer API: it covers everything held or moved on Bittensor (SN8 alpha, TAO, conviction locks, burns). The **Vanta validator API** is Vanta's own trading-network API: it covers traders and trading activity. **Hyperliquid** covers the Vanta Net Exposure Vault. Vanta's **payout ledger** (`verify.json` / `payouts.csv`) covers payouts, and Vanta's **transparency feed** has evaluation sales (self-reported).
 
 | Dashboard metric | Source | Endpoint / table | Notes |
 |---|---|---|---|
+| **SN8 Token Locks & Burns** (hero section: Locked + Burned USD/α, 30-day increase, % of 21M max supply, monthly locked+burned area chart, monthly burns bar chart) | **Taostats API** | `/v1/subnets/conviction/history`, `/v1/subnets/burns`, `/v1/subnets/pools` → `vanta_conviction_history`, `taostats_sn8_alpha_burns`, `taostats_sn8_snapshot` | Combines owner wallet perpetual conviction locks with cumulative `burn_alpha` calls (`dune/locks_burns.sql`, `locks_burns_monthly.sql`, `burns_monthly.sql`) |
 | Total Payouts (incl. bank withdrawals) | **Vanta payout ledger** | `vantatrading.io/verify.json` `counters.paid_to_date_usd` → `vanta_payout_totals` | Vanta's official lifetime total since 2026-04-07: on-chain + bank (Stripe). Bank payouts can't be verified on-chain |
 | Onchain Payouts (bank withdrawals excluded), payouts, subaccounts paid (subaccounts, not traders), average, median, largest, last 30 days, top 10, last 10 | **Vanta payout ledger** | `vantatrading.io/verify/payouts.csv` → `vanta_payouts` | Public, no key. First ledger row 2026-06-23, first on-chain payout 2026-06-30 (USDC on Base, SN8 on Bittensor); bank withdrawals excluded. Subaccount 2753 (buyback wallet) excluded. The current week on the chart is partial |
 | Evaluation sales (tile), evaluations sold, weekly sales chart (card / crypto) | **Vanta transparency feed** | `vantatrading.io/api/transparency` `sales` → `vanta_eval_sales_daily`, `vanta_eval_sales_by_size`, `vanta_eval_sales_totals` | Public, no key. Net USD since 2026-02-25, **self-reported by Vanta, not on-chain**. Not all of Vanta's revenue. Don't use `/data/transparency.json` (stale fallback). See [docs/metrics.md](docs/metrics.md) |
@@ -61,19 +73,22 @@ There are five sources. **Taostats** is a Bittensor block explorer API: it cover
 - **30-day trading volume** is total USD notional traded on Vanta: the sum of the absolute USD value of every order (opening and closing) in the 30 days to *Volume to (UTC)*. It measures turnover, not profit or capital. Source: Vanta validator API `/miner-positions`. Our key is tier 0, so the data is delayed ~24 h and the window ends about a day before the sync. Vanta's metrics page uses a window that ends when you read it, so its figure can differ by a few % (2026-11-22: Vanta $2.26B, ours $2.42B).
 - **Total traders** is every trader subaccount with a collateral record, eliminated ones included (validator `/collateral/`, the same definition as Vanta's "Traders Over Time").
 
-Keys: Taostats needs `TAOSTATS_API_KEY`, the validator API needs `VALIDATOR_API_KEY`, and Vanta's `verify.json` / `payouts.csv` / `api/transparency` need none.
+Keys: Taostats needs `TAOSTATS_API_KEY`, the validator API needs `VALIDATOR_API_KEY`, and Vanta's `verify.json` / `payouts.csv` / `api/transparency` and Hyperliquid need none.
 
-## Raw data and dbt (in progress)
+## Raw data and dbt (live in CI, staged cutover)
 
 Each daily run on `main` also saves every API response it fetched, untouched, to Cloud Storage
-(`gs://vanta-dune-history-raw/vanta/raw/YYYY/MM/DD/<run>/`), plus a copy of the burns cache (`vanta/seed/`) and the
+(`gs://vanta-dune-history-raw/vanta/raw/YYYY/MM/DD/<run>/`), plus copies of incremental caches (`vanta/seed/`) and the
 daily history row (`vanta/daily/`). This costs no extra API or Dune calls. Raw files are only ever added, never
 overwritten, so any table can be rebuilt from them.
 
 A **dbt Core + DuckDB** project in [`dbt/`](dbt/README.md) builds on these files in medallion layers: bronze (raw files)
-→ silver (`stg_*`, cleaned and typed, done) → gold (one model per Dune table, next). It runs locally only: it doesn't
-upload to Dune or run in CI yet, so it can't affect the dashboard. Plan, rules and status:
-[docs/dbt-duckdb-plan.md](docs/dbt-duckdb-plan.md).
+→ silver (`stg_*`, cleaned and typed) → gold (one mart per Dune table). In CI ([`.github/workflows/sync.yml`](.github/workflows/sync.yml)),
+every daily run builds the gold marts from that run's `raw_out/`, compares them row by row against the Python output
+(`dbt/scripts/shadow_compare.py`), and uploads any tables listed in the `DBT_TABLES` repo variable via
+`dbt/scripts/upload_marts.py` (with per-mart sanity gating and automatic fallback to Python rows on any failure).
+PR CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `dbt build` offline against `dbt/fixtures/`.
+Plan, rules and cutover status: [docs/dbt-duckdb-plan.md](docs/dbt-duckdb-plan.md).
 
 ## Quick start
 

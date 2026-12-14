@@ -166,6 +166,15 @@ class UploadMarts(unittest.TestCase):  # unittest needs one class; the tests the
     def test_timestamps_formatted_like_the_sync(self):
         self.assertEqual(um.to_json(dt.datetime(2026, 11, 28, 6, 17, 1)), "2026-11-28T06:17:01Z")
 
+    def test_conviction_history_gate_catches_truncated_mart(self):
+        with tempfile.TemporaryDirectory() as d:
+            py_rows = [{"block_number": i} for i in range(100)]
+            with open(os.path.join(d, "vanta_conviction_history.ndjson"), "w", encoding="utf-8") as f:
+                f.write("\n".join(json.dumps(r) for r in py_rows))
+            self.assertEqual(um.gate("vanta_conviction_history", py_rows, d), [])
+            bad = um.gate("vanta_conviction_history", py_rows[:50], d)
+            self.assertTrue(bad and "conviction_history_rows dropped" in bad[0], bad)
+
 
 if __name__ == "__main__":
     unittest.main()

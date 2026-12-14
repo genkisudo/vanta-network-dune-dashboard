@@ -211,7 +211,7 @@ def paged(path, params, max_pages=100):
 
 
 # ---------------- Dune ----------------
-DUNE_GAP = 2.0          # seconds between Dune upload calls (free plan 429s on bursts)
+DUNE_GAP = 3.0          # seconds between Dune upload calls (free plan 429s on bursts)
 _last_dune = [0.0]
 
 
@@ -906,7 +906,7 @@ MOVES = ("reserve_alpha", "treasury_tao", "alpha_price_tao", "tao_usd")  # convi
 
 
 def baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction,
-                 excluded_payout_rows=0):
+                 excluded_payout_rows=0, conviction_history=None):
     """Headline counts and totals of this run (no rows). None = not available this run (not checked, not saved)."""
     t, r, e = totals[0], reserve[0], (eval_sales[2][0] if eval_sales else {})
     return {
@@ -918,6 +918,7 @@ def baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback,
         "reserve_alpha": r.get("alpha_balance"), "treasury_tao": treasury[0].get("total_tao"),
         "alpha_price_tao": snap[0].get("alpha_price_tao") if snap else None, "tao_usd": r.get("tao_usd"),
         "conviction_alpha": conviction[0].get("alpha_locked") if conviction else None,
+        "conviction_history_rows": len(conviction_history) if conviction_history else None,
         "eval_net_usd": e.get("net_usd"), "eval_sales": e.get("sales"),
     }
 
@@ -960,6 +961,22 @@ def conviction_move(cur, last):
         return None
     if abs(c / p - 1) > SANITY_MAX_MOVE:
         return f"conviction_alpha moved {c / p - 1:+.0%} since the last good run ({p:,.6g} -> {c:,.6g})"
+    return None
+
+
+def conviction_history_check(cur, last):
+    """Reason to refuse this run's conviction history, or None. Same >1% row-drop rule as APPEND_ROWS.
+
+    A hit skips only vanta_conviction_history. It does not abort the sync. The mart gate uses the same rule
+    against this run's Python rows, so a truncated mart still falls back to those rows.
+    """
+    if not last:
+        return None
+    c, p = cur.get("conviction_history_rows"), last.get("conviction_history_rows")
+    if c is None or p is None or not p:
+        return None
+    if c < p * (1 - SANITY_MAX_ROW_DROP):
+        return f"conviction_history_rows dropped more than {SANITY_MAX_ROW_DROP:.0%}: {p:,} -> {c:,}"
     return None
 
 
@@ -1200,7 +1217,7 @@ def main():
         override = os.environ.get("SANITY_OVERRIDE") == "1"  # deliberate manual run after a real, large change
         last = load_baseline()
         cur = baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction,
-                           excluded_payout_rows=excluded_payout_rows)
+                           excluded_payout_rows=excluded_payout_rows, conviction_history=conviction_history)
         if eval_sales and (bad := eval_sales_check(eval_sales, last)):
             log.warning("sanity: %s", "; ".join(bad))
             if not override:
@@ -1212,6 +1229,12 @@ def main():
                 write_step_summary(msg + ". Set SANITY_OVERRIDE=1 for one manual run if the change is real.",
                                    heading="Conviction table skipped (sanity check)", table="vanta_conviction_snapshot")
                 conviction, cur["conviction_alpha"] = [], None  # baseline keeps the last good lock
+        if msg := conviction_history_check(cur, last):
+            log.warning("sanity: %s", msg)
+            if not override:
+                write_step_summary(msg + ". Set SANITY_OVERRIDE=1 for one manual run if the change is real.",
+                                   heading="Conviction history table skipped (sanity check)", table="vanta_conviction_history")
+                conviction_history, cur["conviction_history_rows"] = [], None  # baseline keeps the last good row count
         if bad := sanity_check(cur, last):
             msg = "; ".join(bad)
             if not override:

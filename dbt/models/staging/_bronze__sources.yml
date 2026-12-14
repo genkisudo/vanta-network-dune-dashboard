@@ -38,6 +38,12 @@ sources:
       - name: taostats_price
         description: /v1/price?asset=tao (TAO/USD).
         meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_price.json.gz', filename=true)"}
+      - name: taostats_conviction
+        description: /v1/subnets/conviction (current SN8 conviction locks).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_subnets_conviction.json.gz', filename=true)"}
+      - name: taostats_conviction_history
+        description: /v1/subnets/conviction/history (daily SN8 conviction lock history of the owner wallet).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_subnets_conviction_history.json.gz', filename=true)"}
       - name: vanta_verify_json
         description: verify.json, stored parsed (lifetime totals over all rails).
         meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_vanta_verify_json.json.gz', filename=true)"}
