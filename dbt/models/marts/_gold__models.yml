@@ -4,7 +4,9 @@ version: 2
 
 models:
   - name: vanta_payouts
-    description: On-chain ledger payouts since payouts_since (mirrors fetch_vanta_payouts).
+    description: >
+      On-chain trader payouts since payouts_since, minus excluded_payout_subaccounts
+      (mirrors fetch_vanta_payouts + without_excluded_payouts). First on-chain row 2026-06-30.
     config: {contract: {enforced: true}}
     data_tests:
       - row_count_between: {arguments: {min: 1}}
@@ -232,7 +234,6 @@ models:
       - {name: leader_commission, data_type: double}
       - {name: leader_fraction, data_type: double}
       - {name: apr, data_type: double}
-      - {name: followers, data_type: bigint}
       - {name: is_closed, data_type: integer}
       - {name: as_of, data_type: timestamp}
       - {name: synced_at, data_type: timestamp}

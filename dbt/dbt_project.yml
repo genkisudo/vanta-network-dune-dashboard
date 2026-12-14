@@ -26,7 +26,9 @@ models:
 vars:  # mirror the constants in sync_dune.py
   netuid: 8
   max_validator_lag_h: 72  # MAX_VALIDATOR_LAG_H
-  payouts_since: "2026-06-01"
+  payouts_since: "2026-06-01"  # lower bound; first ledger row 2026-06-23, first on-chain row 2026-06-30
+  excluded_payout_subaccounts:  # must match sync_dune.EXCLUDED_PAYOUT_SUBACCOUNTS
+    - "2753"  # SN8 rows forwarded to the buyback wallet, not trader payouts
   reserve: "5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn"
   buyback: "5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK"
   treasury: "5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y"

@@ -41,5 +41,5 @@ Example from the project owner: `0xf3318212…738f` (taostats.io/extrinsic/94795
 
 Next: a dashboard query + tile under "Proof of Payments", next to the Base USDC check.
 
-## Subaccount 2753: ignored for now (decided 2026-12-12)
-Its 4 SN8 payouts ($3,861) go back to Vanta's buyback wallet (status `to_vanta_wallet`). Left out of the SN8 verified totals, no dashboard note; still counted in `vanta_payouts` like every ledger row. Ask Vanta before changing this.
+## Subaccount 2753: excluded from payouts (decided 2026-12-14)
+Its 4 SN8 payouts ($3,861) go back to Vanta's buyback wallet (status `to_vanta_wallet`). Left out of the SN8 verified totals. They are also the entry in `EXCLUDED_PAYOUT_SUBACCOUNTS` (`sync_dune.py`, mirrored by dbt var `excluded_payout_subaccounts`), so they are left out of `vanta_payouts` and of every payout query (`kpis`, weekly, top, last, Base proof). The verification table still has the rows. The all-rails total in `verify.json` still includes them.

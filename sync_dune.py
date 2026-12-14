@@ -8,7 +8,8 @@ Tables (full-replace each run, so reruns never duplicate):
   <ns>.taostats_sn8_pool_history  daily pool snapshots
   <ns>.taostats_sn8_snapshot      1 row: latest pool + 24h market aggregates
   <ns>.taostats_sn8_alpha_burns   every SN8 burn_alpha call (cached locally, fetched incrementally)
-  <ns>.vanta_payouts              Vanta's official on-chain trader payouts (USD) since PAYOUTS_SINCE, from PAYOUTS_CSV_URL
+  <ns>.vanta_payouts              Vanta's on-chain trader payouts (USD) on or after PAYOUTS_SINCE, from PAYOUTS_CSV_URL,
+                                  minus EXCLUDED_PAYOUT_SUBACCOUNTS (not trader payouts)
   <ns>.vanta_payout_totals        1 row: Vanta's lifetime payout total over all rails incl. bank (Stripe), from VERIFY_URL
   <ns>.vanta_reserve_outflows     SN8 alpha transfers out of the reserve wallet since PAYOUTS_SINCE, internal wallets
                                   excluded. Treasury movements, NOT trader payouts (those are mostly USDC on Base).
@@ -60,7 +61,13 @@ INTERNAL = {                                                    # transfers to t
 }
 # Labelled, still counted as payouts (pending confirmation from the Vanta team, 2026-11-21):
 DISTRIBUTION = "5FX6TJDEeJ2yYfC7uhaVDE6tBo6aAGNhfpHkeCJHFH5oEhk2"  # primary Vanta Trading alpha distribution wallet
-PAYOUTS_SINCE = "2026-06-01"
+PAYOUTS_SINCE = "2026-06-01"  # lower bound only: the ledger's first row is 2026-06-23, the first on-chain row 2026-06-30
+# On-chain ledger rows that are not trader payouts. Dropped from vanta_payouts and from every payout query
+# (dune/kpis.sql, payouts_weekly.sql, top_payouts.sql, last_payouts.sql, verify_payouts.sql) and from the dbt
+# mart (var excluded_payout_subaccounts). The SN8 verification table still keeps them (status to_vanta_wallet).
+# 2753: 4 SN8 payouts, about $3,861 (2026-09-28, 2026-10-06, 2026-10-19, 2026-11-09), forwarded to the buyback
+# wallet. docs/sn8_payouts_trace.md and docs/metrics.md.
+EXCLUDED_PAYOUT_SUBACCOUNTS = frozenset({"2753"})
 VERIFY_URL = "https://www.vantatrading.io/verify.json"  # Vanta's public totals (all rails incl. bank/Stripe), no key needed
 PAYOUTS_CSV_URL = "https://www.vantatrading.io/verify/payouts.csv"  # per-payout ledger; verify.json's `payouts` list briefly went missing on 2026-11-24
 TRANSPARENCY_URL = "https://www.vantatrading.io/api/transparency"  # evaluation sales etc. (self-reported, no key); not /data/transparency.json, a stale fallback
@@ -477,6 +484,20 @@ def fetch_vanta_payouts():
     return sorted({(r["tx_hash"], r["subaccount_id"], r["amount_usd"], r["ts"]): r for r in out}.values(), key=lambda r: r["ts"])  # one tx can pay several subaccounts
 
 
+def payout_excluded(row):
+    """True when this ledger row is in EXCLUDED_PAYOUT_SUBACCOUNTS and must not count as a trader payout."""
+    return (row.get("subaccount_id") or "") in EXCLUDED_PAYOUT_SUBACCOUNTS
+
+
+def without_excluded_payouts(rows):
+    """Ledger rows that count as trader payouts. The excluded subaccounts stay in the SN8 verification table."""
+    kept = [r for r in rows if not payout_excluded(r)]
+    if dropped := len(rows) - len(kept):
+        log.info("payouts: excluded %d on-chain ledger rows for subaccounts %s (not trader payouts)",
+                 dropped, ", ".join(sorted(EXCLUDED_PAYOUT_SUBACCOUNTS)))
+    return kept
+
+
 def fetch_payout_totals():
     """Vanta's official lifetime totals over all rails: on-chain crypto + bank (Stripe, not chain-verifiable)."""
     j = verify_get(VERIFY_URL).json()
@@ -722,7 +743,7 @@ def fetch_hl_vault():
             "pnl_30d_usd": last("month", "pnlHistory")[1], "pnl_7d_usd": last("week", "pnlHistory")[1],
             "pnl_24h_usd": last("day", "pnlHistory")[1], "volume_all_time_usd": num((port.get("allTime") or {}).get("vlm")),
             "leader_commission": num(j.get("leaderCommission")), "leader_fraction": num(j.get("leaderFraction")),
-            "apr": num(j.get("apr")), "followers": len(j.get("followers") or []), "is_closed": int(bool(j.get("isClosed"))),
+            "apr": num(j.get("apr")), "is_closed": int(bool(j.get("isClosed"))),
             "as_of": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(as_of_ms / 1000)),
             "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         }]
@@ -853,11 +874,13 @@ APPEND_ROWS = ("burns_rows", "outflows_rows", "buyback_rows", "pool_history_rows
 MOVES = ("reserve_alpha", "treasury_tao", "alpha_price_tao", "tao_usd")  # conviction_alpha is checked on its own
 
 
-def baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction):
+def baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction,
+                 excluded_payout_rows=0):
     """Headline counts and totals of this run (no rows). None = not available this run (not checked, not saved)."""
     t, r, e = totals[0], reserve[0], (eval_sales[2][0] if eval_sales else {})
     return {
-        "payout_rows": len(payouts), "onchain_paid_usd": sum(p.get("amount_usd") or 0 for p in payouts),
+        "payout_rows": len(payouts), "excluded_payout_rows": excluded_payout_rows,
+        "onchain_paid_usd": sum(p.get("amount_usd") or 0 for p in payouts),
         "paid_to_date_usd": t.get("paid_to_date_usd"), "traders_paid": t.get("traders_paid"),
         "verifiable_rewards": t.get("verifiable_rewards"),
         "burns_rows": len(burns), "outflows_rows": len(outflows), "buyback_rows": len(buyback), "pool_history_rows": len(hist),
@@ -872,8 +895,11 @@ def sanity_check(cur, last):
     """Reasons to refuse this run (empty = fine). Cross-source checks always run; day-on-day ones need a baseline."""
     bad = []
     v, n = cur.get("verifiable_rewards"), cur["payout_rows"]
-    if v and abs(n - v) > SANITY_LEDGER_TOL * v:
-        bad.append(f"payouts.csv has {n} on-chain rows but verify.json says {v} verifiable payouts")
+    # verifiable_rewards counts every on-chain ledger row, including EXCLUDED_PAYOUT_SUBACCOUNTS.
+    excluded = cur.get("excluded_payout_rows") or 0
+    if v and abs(n + excluded - v) > SANITY_LEDGER_TOL * v:
+        bad.append(f"payouts.csv has {n} on-chain trader payouts ({excluded} excluded subaccount rows) "
+                   f"but verify.json says {v} verifiable payouts")
     if cur.get("paid_to_date_usd") and cur["onchain_paid_usd"] > cur["paid_to_date_usd"] + SANITY_TOL_USD:
         bad.append(f"on-chain payouts ${cur['onchain_paid_usd']:,.0f} exceed the all-rails total ${cur['paid_to_date_usd']:,.0f}")
     if not last:
@@ -992,7 +1018,7 @@ CONVICTION_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("co
                      col("tao_usd", D), col("locked_usd", D), col("synced_at", T)]
 HL_VAULT_SCHEMA = [col("vault_address", V, False), col("name", V), col("leader", V)] + [col(c, D) for c in (
     "account_value_usd", "pnl_all_time_usd", "pnl_30d_usd", "pnl_7d_usd", "pnl_24h_usd", "volume_all_time_usd",
-    "leader_commission", "leader_fraction", "apr")] + [col("followers", I), col("is_closed", B), col("as_of", T), col("synced_at", T)]
+    "leader_commission", "leader_fraction", "apr")] + [col("is_closed", B), col("as_of", T), col("synced_at", T)]
 
 EVAL_DAILY_SCHEMA = [col("day", T, False), col("usd", D, False), col("card_usd", D), col("crypto_usd", D), col("sales", I)]
 EVAL_SIZE_SCHEMA = [col("size_usd", D), col("sales", I), col("usd", D)]
@@ -1010,7 +1036,7 @@ TABLES = {
     "taostats_sn8_snapshot": ("SN8 Vanta latest pool + 24h market (Taostats). TAO units.", SNAP_SCHEMA),
     "taostats_sn8_pool_history": ("SN8 Vanta daily alpha pool snapshots (Taostats). TAO/alpha units.", POOL_SCHEMA),
     "taostats_sn8_alpha_burns": ("SN8 Vanta burn_alpha calls (Taostats /v1/subnets/burns). alpha units.", BURN_SCHEMA),
-    "vanta_payouts": (f"Vanta Trading official on-chain trader payouts in USD since {PAYOUTS_SINCE} (USDC on Base + SN8 on Bittensor), from {PAYOUTS_CSV_URL}.", VPAYOUT_SCHEMA),
+    "vanta_payouts": (f"Vanta Trading on-chain trader payouts in USD (USDC on Base + SN8 on Bittensor) from {PAYOUTS_CSV_URL}, rows on or after {PAYOUTS_SINCE} (first on-chain row 2026-06-30). Subaccounts in EXCLUDED_PAYOUT_SUBACCOUNTS are omitted.", VPAYOUT_SCHEMA),
     "vanta_payout_totals": (f"Vanta Trading official lifetime payout totals, all rails: on-chain crypto + bank (Stripe, not chain-verifiable), from {VERIFY_URL}.", TOTALS_SCHEMA),
     "vanta_reserve_outflows": (f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events). Treasury movements, not trader payouts.", PAYOUT_SCHEMA),
     "vanta_buyback_events": (f"SN8 stake events of the Vanta buyback wallet {BUYBACK} (Taostats stake-events): buys, transfers in/out. usd_value at settlement.", BUYBACK_SCHEMA),
@@ -1018,7 +1044,7 @@ TABLES = {
     "treasury_reserve": (f"Total balance of Vanta wallet {TREASURY} in TAO and USD (Taostats): free TAO + alpha on all subnets.", TREASURY_SCHEMA),
     "vanta_conviction_snapshot": (f"SN8 conviction lock of the subnet owner wallet {TREASURY} (Taostats /v1/subnets/conviction): alpha that cannot be unstaked, its TAO and USD value, and the conviction score. The lock is already inside the treasury balance. One lock per coldkey; this row is Vanta's.", CONVICTION_SCHEMA),
     "vanta_network_snapshot": ("Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA),
-    "hl_vault_snapshot": (f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of follower profits).", HL_VAULT_SCHEMA),
+    "hl_vault_snapshot": (f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of depositor profits). Depositor count is not stored.", HL_VAULT_SCHEMA),
     "vanta_sn8_payout_verification": (f"Vanta SN8 (Bittensor) ledger payouts checked on-chain (Taostats): each ledger tx (2nd hop: per-trader coldkey -> trader) matched to the transfer from the miner wallet {RESERVE} that funded it (1st hop). status: verified, funded_elsewhere, signed_by_reserve, to_vanta_wallet, tx_not_found. See docs/sn8_payouts_trace.md.", SN8_VERIFY_SCHEMA),
     "vanta_eval_sales_daily": (f"Vanta evaluation sales per day (USD, card + crypto, count). {_EVAL_SRC}.", EVAL_DAILY_SCHEMA),
     "vanta_eval_sales_by_size": (f"Vanta evaluation sales by account size, lifetime (size_usd NULL = no size given by Vanta). {_EVAL_SRC}.", EVAL_SIZE_SCHEMA),
@@ -1114,11 +1140,14 @@ def main():
             conviction = conviction_rows(treasury[0]["tao_usd"])  # [] = leave the Dune table untouched
             payouts, totals, network, hl_vault, eval_sales = web.result()
         try:  # optional: a Taostats problem here skips only the verification table
+            # Verification sees every ledger row, including EXCLUDED_PAYOUT_SUBACCOUNTS (status to_vanta_wallet).
             sn8_verify = sn8_verification(payouts, fetch_sn8_txs(payouts), outflows)
         except Exception as e:
             log.warning("sn8 payout verification skipped: %s", e)
             write_step_summary(str(e), heading="SN8 payout verification skipped", table="vanta_sn8_payout_verification")
             sn8_verify = None
+        excluded_payout_rows = sum(1 for p in payouts if payout_excluded(p))
+        payouts = without_excluded_payouts(payouts)  # KPIs, history and vanta_payouts omit these rows
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",
                  len(payouts), sum(p["amount_usd"] or 0 for p in payouts), payouts[0]["ts"] if payouts else None,
                  payouts[-1]["ts"] if payouts else None, len(outflows), reserve[0]["alpha_balance"], reserve[0]["total_usd"])
@@ -1134,7 +1163,8 @@ def main():
             raise RuntimeError("empty dataset from Taostats; refusing to clear Dune tables")
         override = os.environ.get("SANITY_OVERRIDE") == "1"  # deliberate manual run after a real, large change
         last = load_baseline()
-        cur = baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction)
+        cur = baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction,
+                           excluded_payout_rows=excluded_payout_rows)
         if eval_sales and (bad := eval_sales_check(eval_sales, last)):
             log.warning("sanity: %s", "; ".join(bad))
             if not override:

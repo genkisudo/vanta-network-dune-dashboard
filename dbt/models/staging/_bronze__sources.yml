@@ -10,7 +10,7 @@ version: 2
 sources:
   - name: bronze
     description: Raw API responses saved by sync_dune.py (one folder per run), plus the burns seed and daily history rows.
-    # Freshness (dbt/dbt.sh source freshness, offline): the daily sync runs at 06:17 UTC, so warn after one
+    # Freshness (dbt/dbt.sh source freshness, offline): the daily sync runs at 06:30 UTC, so warn after one
     # missed run and error after two. A stale local pull (scripts/pull_bronze.sh) also trips it.
     loaded_at_field: "cast(json ->> 'fetched_at' as timestamp)"
     freshness:
