@@ -157,6 +157,30 @@ class VantaPayouts(_Base):
         self.assertEqual(out[0]["amount_usd"], 100111.47)
         self.assertIsNone(out[0]["explorer_url"])  # empty CSV cell -> NULL
 
+    def test_excluded_subaccount_is_dropped_after_fetch(self):
+        # fetch keeps every on-chain row (SN8 verification still sees them); the exclusion list drops 2753.
+        row = lambda sid, tx: ("2026-10-06T00:00:00.000Z", "100", "onchain", "Bittensor", "SN8", tx, "", sid, "")
+        out = self.fetch(csv_resp(row("2753", "0xback"), row("1", "0xok"), row("2753", "0xback2")))
+        self.assertEqual({r["tx_hash"] for r in out}, {"0xback", "0xback2", "0xok"})
+        kept = s.without_excluded_payouts(out)
+        self.assertEqual([r["subaccount_id"] for r in kept], ["1"])
+        self.assertEqual(s.EXCLUDED_PAYOUT_SUBACCOUNTS, frozenset({"2753"}))
+
+    def test_exclusion_list_is_applied_in_every_payout_query(self):
+        root = os.path.dirname(os.path.abspath(s.__file__))
+        for rel in ("dune/kpis.sql", "dune/payouts_weekly.sql", "dune/top_payouts.sql",
+                    "dune/last_payouts.sql", "dune/verify_payouts.sql"):
+            text = open(os.path.join(root, rel), encoding="utf-8").read()
+            self.assertIn("EXCLUDED_PAYOUT_SUBACCOUNTS", text, rel)
+            for sid in s.EXCLUDED_PAYOUT_SUBACCOUNTS:
+                self.assertIn(f"NOT IN ('{sid}')", text, rel)
+        yml = open(os.path.join(root, "dbt/dbt_project.yml"), encoding="utf-8").read()
+        mart = open(os.path.join(root, "dbt/models/marts/vanta_payouts.sql"), encoding="utf-8").read()
+        self.assertIn("EXCLUDED_PAYOUT_SUBACCOUNTS", mart)
+        self.assertIn("excluded_payout_subaccounts", mart)
+        for sid in s.EXCLUDED_PAYOUT_SUBACCOUNTS:
+            self.assertIn(f'"{sid}"', yml)
+
     def test_http_error_raises(self):
         with mock.patch.object(s.time, "sleep"), self.assertRaises(RuntimeError):
             self.fetch(Resp(503))
@@ -248,7 +272,9 @@ class HLVault(_Base):
         with mock.patch.object(s.requests, "post", return_value=r):
             row = s.fetch_hl_vault()[0]
         self.assertEqual((row["account_value_usd"], row["pnl_all_time_usd"], row["pnl_24h_usd"]), (85259.1, -43.3, -17.25))
-        self.assertEqual((row["leader_commission"], row["followers"], row["is_closed"]), (0.1, 3, 0))
+        self.assertEqual((row["leader_commission"], row["is_closed"]), (0.1, 0))
+        self.assertNotIn("followers", row)  # depositor count is not stored
+        self.assertNotIn("followers", {c["name"] for c in s.HL_VAULT_SCHEMA})
         self.assertEqual(row["as_of"][:10], "2026-11-28")
 
     def test_failure_skips(self):
@@ -989,6 +1015,9 @@ class Sanity(_Base):
     def test_cross_source_checks_run_without_baseline(self):
         self.assertEqual(s.sanity_check(self.cur(), None), [])
         self.assertIn("verifiable", s.sanity_check(self.cur(payout_rows=200), None)[0])  # truncated CSV
+        # Excluded subaccounts are still in verify.json's verifiable_rewards, so they count toward the match.
+        self.assertEqual(s.sanity_check(self.cur(payout_rows=349, excluded_payout_rows=4), None), [])
+        self.assertIn("verifiable", s.sanity_check(self.cur(payout_rows=300, excluded_payout_rows=4), None)[0])
         self.assertIn("exceed", s.sanity_check(self.cur(onchain_paid_usd=2_000_000.0), None)[0])
 
     def test_missing_values_are_not_checked(self):

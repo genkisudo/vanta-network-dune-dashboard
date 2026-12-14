@@ -71,6 +71,20 @@ class Publish(unittest.TestCase):
                                (str(ids["verify_payouts"]["query_id"]), "verified_usd"),
                                *((str(ids["hl_vault"]["query_id"]), c) for c in ("vault_value_usd", "pnl_all_time_usd", "leader_commission_pct"))})
 
+    def test_labels_match_the_audit(self):
+        kpis = next(q for q in p.QUERIES if q[0] == "kpis")
+        titles = {c["name"]: c["title"] for c in kpis[3]["columns"]}
+        self.assertEqual(titles["subaccounts_paid"], "Subaccounts paid")
+        self.assertNotIn("Trader", titles["subaccounts_paid"])
+        hl = next(q for q in p.QUERIES if q[0] == "hl_vault")
+        self.assertNotIn("followers", [c["name"] for c in hl[3]["columns"]])
+        self.assertFalse(any("Depositor" in c["title"] for c in hl[3]["columns"]))
+        reserve = next(t for t in p.TILES if t[0] == "tile_reserve")
+        self.assertIn("SN8", reserve[3]["counterLabel"])
+        self.assertIn("USDC", reserve[3]["counterLabel"])
+        paid = next(t for t in p.TILES if t[0] == "tile_total_paid")
+        self.assertIn("2026-06-30", paid[3]["counterLabel"])
+
     def test_weekly_payouts_is_a_chart(self):
         self.run_main()
         created = {a[a.index("--name") + 1]: a[a.index("--type") + 1] for a in self.full if a[:2] == ("viz", "create")}

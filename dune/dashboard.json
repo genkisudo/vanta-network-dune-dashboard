@@ -19,27 +19,27 @@
       }
     },
     {
-      "text": "## Payouts\n---\n**Total Payouts** is Vanta's official lifetime total since April 2026, on-chain and bank (Stripe) withdrawals combined ([verify.json](https://www.vantatrading.io/verify.json)). **Onchain Payouts** counts only payouts verifiable on-chain since 2026-06-01, from Vanta's public ledger ([payouts.csv](https://www.vantatrading.io/verify/payouts.csv)): USDC on Base and SN8 on Bittensor; bank withdrawals excluded. Synced daily; the current week is partial.",
+      "text": "## Payouts\n---\n**Total Payouts** is Vanta's official lifetime total since April 2026, on-chain and bank (Stripe) withdrawals combined ([verify.json](https://www.vantatrading.io/verify.json)). **Onchain Payouts** counts on-chain ledger payouts ([payouts.csv](https://www.vantatrading.io/verify/payouts.csv)): USDC on Base and SN8 on Bittensor; bank withdrawals excluded. The ledger's first row is 2026-06-23; the first on-chain payout is 2026-06-30. **Subaccounts paid** counts subaccounts, not traders. Subaccount 2753 (paid back to Vanta's buyback wallet) is excluded. Synced daily; the current week is partial.",
       "position": {
         "row": 6,
         "col": 0,
         "size_x": 6,
-        "size_y": 3
+        "size_y": 5
       }
     },
     {
       "position": {
         "col": 0,
-        "row": 25,
+        "row": 27,
         "size_x": 6,
         "size_y": 3
       },
       "text": "## Evaluation Sales\n---\n**Evaluation sales** = Vanta's net sales of trader evaluations since 2026-02-25, card and crypto, as self-reported on its [transparency page](https://www.vantatrading.io/transparency) (not verifiable on-chain). Synced daily; the current week is partial."
     },
     {
-      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha \u00d7 pool price \u00d7 TAO/USD, Taostats) + USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3`.\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.\n- **Locked in conviction** = SN8 alpha the owner wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` has locked to its own hotkey (Taostats). The lock is already inside the treasury. Perpetual: it cannot be unstaked, and the conviction score equals the locked alpha. USD = locked TAO \u00d7 TAO/USD. Other wallets' locks are not included.",
+      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** is mostly SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha \u00d7 pool price \u00d7 TAO/USD, Taostats). USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3` is only about $59 (2026-12-14).\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.\n- **Locked in conviction** = SN8 alpha the owner wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` has locked to its own hotkey (Taostats). The lock is already inside the treasury. Perpetual: it cannot be unstaked, and the conviction score equals the locked alpha. USD = locked TAO \u00d7 TAO/USD. Other wallets' locks are not included.",
       "position": {
-        "row": 44,
+        "row": 46,
         "col": 0,
         "size_x": 6,
         "size_y": 5
@@ -48,7 +48,7 @@
     {
       "text": "## Network\n---\nFrom the Vanta validator API. **Traders** include eliminated accounts. **Funded traders** = ever funded by passing an evaluation or buying Instant Funded, eliminated included. **Notional volume**: USD size of every order (open and close), leverage included. Not capital or profit. ~24 h delay.",
       "position": {
-        "row": 60,
+        "row": 62,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -57,7 +57,7 @@
     {
       "text": "## Buyback\n---\nSN8 stake events of the buyback wallet `5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK`. **Received** = alpha bought with TAO + alpha transferred in; **Deployed** = alpha transferred out. USD at settlement price.",
       "position": {
-        "row": 70,
+        "row": 72,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -66,7 +66,7 @@
     {
       "text": "## Hyperliquid Vault\n---\n[Vanta Net Exposure Vault](https://app.hyperliquid.xyz/vaults/0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1) `0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1`, from Hyperliquid's public API. **Value** = vault account value; **PnL** = all-time profit and loss in USD; **Commission** = share of depositor profits the vault leader takes.",
       "position": {
-        "row": 81,
+        "row": 83,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -75,7 +75,7 @@
     {
       "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer. Base USDC payouts are verified against on-chain transfers from Vanta's payout wallet (`0xdfbe\u20261ab3`). SN8 payouts on Bittensor are traced in two hops: Vanta's miner wallet (`5EBzTWPQ\u2026`) \u2192 a per-trader wallet \u2192 the trader; both transactions are linked.\n\n**Verification, largest payouts and live feed below.**",
       "position": {
-        "row": 92,
+        "row": 94,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -86,7 +86,7 @@
     {
       "query": "tile_total_paid_all",
       "position": {
-        "row": 9,
+        "row": 11,
         "col": 0,
         "size_x": 3,
         "size_y": 4
@@ -95,7 +95,7 @@
     {
       "query": "tile_total_paid",
       "position": {
-        "row": 9,
+        "row": 11,
         "col": 3,
         "size_x": 3,
         "size_y": 4
@@ -104,7 +104,7 @@
     {
       "query": "payouts_weekly",
       "position": {
-        "row": 13,
+        "row": 15,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -113,7 +113,7 @@
     {
       "query": "kpis",
       "position": {
-        "row": 21,
+        "row": 23,
         "col": 0,
         "size_x": 6,
         "size_y": 4
@@ -122,7 +122,7 @@
     {
       "position": {
         "col": 0,
-        "row": 28,
+        "row": 30,
         "size_x": 6,
         "size_y": 4
       },
@@ -131,7 +131,7 @@
     {
       "position": {
         "col": 0,
-        "row": 32,
+        "row": 34,
         "size_x": 6,
         "size_y": 8
       },
@@ -140,7 +140,7 @@
     {
       "position": {
         "col": 0,
-        "row": 40,
+        "row": 42,
         "size_x": 6,
         "size_y": 4
       },
@@ -149,7 +149,7 @@
     {
       "query": "tile_reserve",
       "position": {
-        "row": 49,
+        "row": 51,
         "col": 0,
         "size_x": 2,
         "size_y": 4
@@ -158,7 +158,7 @@
     {
       "query": "tile_treasury",
       "position": {
-        "row": 49,
+        "row": 51,
         "col": 2,
         "size_x": 2,
         "size_y": 4
@@ -167,7 +167,7 @@
     {
       "query": "treasury",
       "position": {
-        "row": 53,
+        "row": 55,
         "col": 0,
         "size_x": 6,
         "size_y": 4
@@ -176,7 +176,7 @@
     {
       "query": "tile_traders",
       "position": {
-        "row": 63,
+        "row": 65,
         "col": 0,
         "size_x": 2,
         "size_y": 4
@@ -185,7 +185,7 @@
     {
       "query": "tile_funded",
       "position": {
-        "row": 63,
+        "row": 65,
         "col": 2,
         "size_x": 2,
         "size_y": 4
@@ -194,7 +194,7 @@
     {
       "query": "tile_volume",
       "position": {
-        "row": 63,
+        "row": 65,
         "col": 4,
         "size_x": 2,
         "size_y": 4
@@ -203,7 +203,7 @@
     {
       "query": "network",
       "position": {
-        "row": 67,
+        "row": 69,
         "col": 0,
         "size_x": 6,
         "size_y": 3
@@ -212,7 +212,7 @@
     {
       "query": "tile_buyback_received",
       "position": {
-        "row": 73,
+        "row": 75,
         "col": 0,
         "size_x": 3,
         "size_y": 4
@@ -221,7 +221,7 @@
     {
       "query": "tile_buyback_deployed_usd",
       "position": {
-        "row": 73,
+        "row": 75,
         "col": 3,
         "size_x": 3,
         "size_y": 4
@@ -230,7 +230,7 @@
     {
       "query": "buyback",
       "position": {
-        "row": 77,
+        "row": 79,
         "col": 0,
         "size_x": 6,
         "size_y": 4
@@ -239,7 +239,7 @@
     {
       "query": "tile_hl_value",
       "position": {
-        "row": 84,
+        "row": 86,
         "col": 0,
         "size_x": 2,
         "size_y": 4
@@ -248,7 +248,7 @@
     {
       "query": "tile_hl_pnl",
       "position": {
-        "row": 84,
+        "row": 86,
         "col": 2,
         "size_x": 2,
         "size_y": 4
@@ -257,7 +257,7 @@
     {
       "query": "tile_hl_commission",
       "position": {
-        "row": 84,
+        "row": 86,
         "col": 4,
         "size_x": 2,
         "size_y": 4
@@ -266,7 +266,7 @@
     {
       "query": "hl_vault",
       "position": {
-        "row": 88,
+        "row": 90,
         "col": 0,
         "size_x": 6,
         "size_y": 4
@@ -275,7 +275,7 @@
     {
       "position": {
         "col": 0,
-        "row": 95,
+        "row": 97,
         "size_x": 6,
         "size_y": 4
       },
@@ -284,7 +284,7 @@
     {
       "position": {
         "col": 0,
-        "row": 99,
+        "row": 101,
         "size_x": 6,
         "size_y": 3
       },
@@ -293,7 +293,7 @@
     {
       "query": "top_payouts",
       "position": {
-        "row": 114,
+        "row": 116,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -302,7 +302,7 @@
     {
       "query": "last_payouts",
       "position": {
-        "row": 122,
+        "row": 124,
         "col": 0,
         "size_x": 6,
         "size_y": 8
@@ -311,7 +311,7 @@
     {
       "query": "tile_conviction",
       "position": {
-        "row": 49,
+        "row": 51,
         "col": 4,
         "size_x": 2,
         "size_y": 4
@@ -320,7 +320,7 @@
     {
       "query": "tile_sn8_verified",
       "position": {
-        "row": 102,
+        "row": 104,
         "col": 0,
         "size_x": 6,
         "size_y": 4
@@ -329,7 +329,7 @@
     {
       "query": "sn8_payouts",
       "position": {
-        "row": 106,
+        "row": 108,
         "col": 0,
         "size_x": 6,
         "size_y": 8

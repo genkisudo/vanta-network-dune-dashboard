@@ -12,7 +12,7 @@ flowchart LR
   V[vantatrading.io/verify<br/>payouts.csv + verify.json totals] --> S
   T[Taostats API<br/>SN8 pool, burns, reserve] --> S
   VA[Vanta validator API<br/>traders, 30-day volume] --> S
-  S[sync_dune.py<br/>GitHub Actions, daily 06:17 UTC<br/>via Cloud Scheduler] -->|full replace| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
+  S[sync_dune.py<br/>GitHub Actions, daily 06:30 UTC<br/>via Cloud Scheduler] -->|full replace| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
   B[(Dune native Base data<br/>USDC payout wallet)] --> Q
   D --> Q[dune/*.sql saved queries]
   Q --> DB[Dune dashboard]
@@ -23,7 +23,7 @@ flowchart LR
 
 | Dune table | Contents | Source |
 |---|---|---|
-| `vanta_payouts` | On-chain trader payouts in USD since 2026-06-01 (USDC on Base and SN8 on Bittensor) | `verify/payouts.csv` |
+| `vanta_payouts` | On-chain trader payouts in USD (first on-chain row 2026-06-30; subaccount 2753 excluded) | `verify/payouts.csv` |
 | `vanta_payout_totals` | Vanta's lifetime payout total, on-chain + bank (Stripe), with payout counts per rail | `verify.json` |
 | `vanta_reserve_snapshot` | Current reserve: SN8 alpha, free TAO, USD value | Taostats `/v1/accounts`, `/v1/price` |
 | `vanta_reserve_outflows` | SN8 alpha transfers out of the reserve, internal wallets excluded (treasury movements, not payouts) | Taostats `/v1/subnets/stake-events` |
@@ -44,10 +44,10 @@ There are five sources. **Taostats** is a Bittensor block explorer API: it cover
 | Dashboard metric | Source | Endpoint / table | Notes |
 |---|---|---|---|
 | Total Payouts (incl. bank withdrawals) | **Vanta payout ledger** | `vantatrading.io/verify.json` `counters.paid_to_date_usd` → `vanta_payout_totals` | Vanta's official lifetime total since 2026-04-07: on-chain + bank (Stripe). Bank payouts can't be verified on-chain |
-| Onchain Payouts (bank withdrawals excluded), payouts, subaccounts paid, average, median, largest, last 30 days, top 10, last 10 | **Vanta payout ledger** | `vantatrading.io/verify/payouts.csv` → `vanta_payouts` | Public, no key. On-chain payouts only since 2026-06-01 (USDC on Base, SN8 on Bittensor); bank withdrawals excluded |
+| Onchain Payouts (bank withdrawals excluded), payouts, subaccounts paid (subaccounts, not traders), average, median, largest, last 30 days, top 10, last 10 | **Vanta payout ledger** | `vantatrading.io/verify/payouts.csv` → `vanta_payouts` | Public, no key. First ledger row 2026-06-23, first on-chain payout 2026-06-30 (USDC on Base, SN8 on Bittensor); bank withdrawals excluded. Subaccount 2753 (buyback wallet) excluded. The current week on the chart is partial |
 | Evaluation sales (tile), evaluations sold, weekly sales chart (card / crypto) | **Vanta transparency feed** | `vantatrading.io/api/transparency` `sales` → `vanta_eval_sales_daily`, `vanta_eval_sales_by_size`, `vanta_eval_sales_totals` | Public, no key. Net USD since 2026-02-25, **self-reported by Vanta, not on-chain**. Not all of Vanta's revenue. Don't use `/data/transparency.json` (stale fallback). See [docs/metrics.md](docs/metrics.md) |
 | On-chain reserve: SN8 part (α balance, USD value) | **Taostats API** | `/v1/accounts/{reserve}` (α balance and its TAO value), `/v1/price?asset=tao` (TAO/USD) → `vanta_reserve_snapshot` | (α value in TAO + free TAO) × TAO/USD |
-| On-chain reserve: USDC part | **Dune's own Base data** | `tokens.transfers` in `dune/kpis.sql` | USDC held by the Base payout wallet |
+| On-chain reserve: USDC part | **Dune's own Base data** | `tokens.transfers` in `dune/kpis.sql` | USDC held by the Base payout wallet. About $59 on 2026-12-14, so the reserve tile is mostly SN8 alpha |
 | Treasury reserve (wallet `5F6tnxzA…jw8y`) | **Taostats API** | `/v1/accounts/{wallet}` (free TAO + alpha on every subnet, valued in TAO), `/v1/price?asset=tao` → `treasury_reserve` | Total TAO × TAO/USD. Separate from the on-chain reserve above |
 | Locked in conviction | **Taostats API** | `/v1/subnets/conviction` (netuid 8, owner wallet only) → `vanta_conviction_snapshot` | SN8 alpha that wallet has locked to its own hotkey. The lock is already inside the treasury. Perpetual: it cannot be unstaked. USD = locked TAO × TAO/USD |
 | Buyback: lifetime assets received, alpha deployed (USD) | **Taostats API** | `/v1/subnets/stake-events` (buyback wallet) → `vanta_buyback_events` | USD valued when each event settled |
@@ -163,6 +163,6 @@ flowchart LR
 2. **Make skipped data easier to notice.** Done 2026-11-28: a failed run or any skipped table, sanity abort or shadow mismatch opens or comments on a "Sync alert" GitHub issue (GitHub mails you). A "data as of" tile on the dashboard was considered and dropped (2026-11-29).
 3. **Add a monthly payouts bar chart.** The headline counters (total paid, reserve, traders) are already on the dashboard (PR #10). A monthly bar chart from `vanta_payouts` is still open. It's a few `publish.py` calls with no new data.
 4. ~~**Pin dependencies.**~~ Done 2026-11-28: uv with `pyproject.toml` + `uv.lock` (every package, incl. dbt and ruff, at an exact version; CI uses `uv sync --locked`).
-5. ~~**Make the daily schedule reliable.**~~ Done 2026-11-28: Google Cloud Scheduler starts the workflow at 06:17 UTC (`workflow_dispatch`); GitHub's cron, which ran 9–12 h late, is only a backup and skips itself if a run already succeeded that day.
+5. ~~**Make the daily schedule reliable.**~~ Done 2026-11-28: Google Cloud Scheduler starts the workflow (`workflow_dispatch`); GitHub's cron, which ran 9–12 h late, is only a backup and skips itself if a run already succeeded that day. Moved from 06:17 to 06:30 UTC on 2026-12-14 so `/api/transparency` is not still the previous day. The backup cron in `sync.yml` is `30 6 * * *`; Cloud Scheduler job `vanta-sync-daily` has to be updated to the same schedule.
 6. **Finish the dbt move.** Gold marts for every Python-built table and a row-by-row shadow comparison in CI are done (2026-11-28; 14/14 tables identical on a live check). Since 2026-11-29 a sanity gate checks each mart against the Python rows before it's uploaded (PR #50). `treasury_reserve` was switched on 2026-12-07 after 7+ matching daily runs. Still open: the other tables in a few groups (snapshot tables next, `vanta_payouts` and burns last) ([plan](docs/dbt-duckdb-plan.md)). Prefect is no longer planned.
 7. **Chart already-synced data & expand Validator API metrics (next session).** Add dashboard charts for tables already synced to Dune (Evaluation Sales vs. Payouts & Buybacks, SN8 alpha burns & pool history, Evaluation Sales by Account Size, and `vanta_daily_history` trends), and add more metrics from the Vanta Validator API rather than relying on self-reported pass rates from `/api/transparency`.

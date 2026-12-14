@@ -34,7 +34,6 @@ select
     {{ num("s.b ->> '$.leaderCommission'") }}           as leader_commission,
     {{ num("s.b ->> '$.leaderFraction'") }}             as leader_fraction,
     {{ num("s.b ->> '$.apr'") }}                        as apr,
-    coalesce(json_array_length(s.b -> '$.followers'), 0) as followers,
     cast(coalesce(cast(s.b ->> '$.isClosed' as boolean), false) as integer) as is_closed,
     -- epoch ms -> UTC timestamp, truncated to the second like time.gmtime()
     make_timestamp(cast(p.value_pt ->> '$[0]' as bigint) // 1000 * 1000000) as as_of,

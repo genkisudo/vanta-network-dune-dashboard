@@ -1,9 +1,11 @@
 -- Vanta Trading payout KPIs + current on-chain reserve.
--- Payouts: Vanta's official on-chain ledger (verify/payouts.csv, status=onchain: USDC on Base + SN8 on Bittensor) since 2026-06-01.
+-- Payouts: Vanta's on-chain ledger (verify/payouts.csv, status=onchain: USDC on Base + SN8 on Bittensor).
+-- The ledger's first row is 2026-06-23; the first on-chain payout is 2026-06-30 (PAYOUTS_SINCE is only a lower bound).
+-- EXCLUDED_PAYOUT_SUBACCOUNTS (sync_dune.py): subaccount 2753's SN8 rows went back to Vanta's buyback wallet.
 --   Bank (Stripe) payouts are not included. Cross-check: payoutjunction.com/firms/vanta-trading.
 -- All rails: Vanta's own lifetime counter (verify.json counters.paid_to_date_usd), on-chain + bank (Stripe), since 2026-04-07.
--- Reserve: SN8 alpha in reserve wallet 5EBz...uYn (Taostats, alpha x pool price x TAO/USD)
---   + USDC held by Vanta's Base payout wallet 0xdfbe...1ab3 (Dune's native Base data).
+-- Reserve: almost all SN8 alpha in reserve wallet 5EBz...uYn (Taostats, alpha x pool price x TAO/USD).
+--   Base payout-wallet USDC (0xdfbe...1ab3, Dune's native Base data) was only about $59 on 2026-12-14.
 -- Every CTE returns exactly one row, so the final SELECT reads them as scalar subqueries instead of CROSS JOINs.
 -- An empty reserve snapshot then shows NULL reserve columns instead of hiding the payout KPIs.
 WITH payout_stats AS (  -- one scan of the ledger for all payout KPIs
@@ -17,6 +19,7 @@ WITH payout_stats AS (  -- one scan of the ledger for all payout KPIs
          max(ts) AS last_payout,
          array_sort(array_agg(amount_usd)) AS sorted_amounts  -- for the exact median below
   FROM dune.blockchain_explorators.vanta_payouts
+  WHERE coalesce(subaccount_id, '') NOT IN ('2753')  -- EXCLUDED_PAYOUT_SUBACCOUNTS
 ),
 payout_median AS (  -- exact median (approx_percentile was ~15% off on small tables)
   SELECT (element_at(sorted_amounts, (cardinality(sorted_amounts) + 1) / 2)

@@ -9,6 +9,7 @@ WITH ledger AS (
            max(ts) AS ts
     FROM dune.blockchain_explorators.vanta_payouts
     WHERE network = 'Base' AND asset = 'USDC'
+      AND coalesce(subaccount_id, '') NOT IN ('2753')  -- EXCLUDED_PAYOUT_SUBACCOUNTS (sync_dune.py)
     GROUP BY 1
 ),
 chain AS (
