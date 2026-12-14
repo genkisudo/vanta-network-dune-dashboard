@@ -494,6 +494,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
                 mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
+                mock.patch.object(s, "conviction_history_rows", return_value=[]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=None), \
@@ -515,6 +516,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 0.0, "total_usd": 0.0, "tao_usd": 200.0}]), \
                 mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
+                mock.patch.object(s, "conviction_history_rows", return_value=[]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=None), \
@@ -536,6 +538,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
                 mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
+                mock.patch.object(s, "conviction_history_rows", return_value=[]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=None), \
@@ -561,6 +564,7 @@ class SafetyCheck(_Base):
                     mock.patch.object(s, "fetch_buyback", return_value=rows), \
                     mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
                     mock.patch.object(s, "fetch_conviction", fetch), \
+                    mock.patch.object(s, "conviction_history_rows", return_value=[]), \
                     mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                     mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                     mock.patch.object(s, "fetch_eval_sales", return_value=None), \
@@ -583,6 +587,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
                 mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
+                mock.patch.object(s, "conviction_history_rows", return_value=[]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=None), \
@@ -606,6 +611,7 @@ class SafetyCheck(_Base):
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
                 mock.patch.object(s, "fetch_conviction", return_value=[{"alpha_locked": 1.0}]), \
+                mock.patch.object(s, "conviction_history_rows", return_value=[]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=([{"day": "d", "usd": 1.0}], [{"size_usd": 1}], [{"net_usd": 1.0}])), \
@@ -1068,6 +1074,7 @@ class SanityMain(_Base):
                 mock.patch.object(s, "fetch_buyback", return_value=rows), \
                 mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "total_usd": 1.0, "tao_usd": 200.0}]), \
                 mock.patch.object(s, "fetch_conviction", return_value=conviction or [{"alpha_locked": 1.0}]), \
+                mock.patch.object(s, "conviction_history_rows", return_value=[]), \
                 mock.patch.object(s, "fetch_network_snapshot", return_value=None), \
                 mock.patch.object(s, "fetch_hl_vault", return_value=None), \
                 mock.patch.object(s, "fetch_eval_sales", return_value=eval_sales), \
@@ -1199,7 +1206,7 @@ class DbtTables(_Base):
             s.dbt_tables()
 
     def test_every_uploaded_table_has_a_spec(self):
-        self.assertEqual(len(s.TABLES), 16)
+        self.assertEqual(len(s.TABLES), 17)
         for name, (desc, schema) in s.TABLES.items():
             self.assertTrue(desc and schema, name)
 
@@ -1218,6 +1225,41 @@ class DbtTables(_Base):
                 mock.patch.object(s, "fetch_snapshot") as f:
             self.assertEqual(s.main(), 2)
         f.assert_not_called()
+
+
+class ConvictionHistory(_Base):
+    def test_filters_treasury_dedupes_and_sorts(self):
+        raw = [
+            {"timestamp": "2026-11-14T23:59:48.000Z", "block_number": 9500000, "coldkey": s.TREASURY,
+             "hotkey": s.TREASURY, "amount_locked": "990000000000000", "amount_tao": "36000000000000",
+             "conviction": "990000000000000", "perpetual": True, "is_owner_hotkey": True, "is_owner_coldkey": True},
+            {"timestamp": "2026-07-21T23:59:48.000Z", "block_number": 8673529, "coldkey": s.TREASURY,
+             "hotkey": s.TREASURY, "amount_locked": "600000000000000", "amount_tao": "17045500800000",
+             "conviction": "600000000000000", "perpetual": True, "is_owner_hotkey": True, "is_owner_coldkey": True},
+            {"timestamp": "2026-07-21T23:59:48.000Z", "block_number": 8673529, "coldkey": s.TREASURY,
+             "hotkey": s.TREASURY, "amount_locked": "600000000000000", "amount_tao": "17045500800000",
+             "conviction": "600000000000000", "perpetual": True, "is_owner_hotkey": True, "is_owner_coldkey": True},
+            {"timestamp": "2026-07-22T23:59:48.000Z", "block_number": 8680729, "coldkey": "5OtherColdkey",
+             "hotkey": s.TREASURY, "amount_locked": "10000000000000", "amount_tao": "300000000000",
+             "conviction": "10000000000000", "perpetual": False, "is_owner_hotkey": True, "is_owner_coldkey": False},
+        ]
+        with mock.patch.object(s, "paged", return_value=raw) as p:
+            out = s.fetch_conviction_history()
+        self.assertEqual(p.call_args.args, ("/v1/subnets/conviction/history",
+                                            {"netuid": 8, "coldkey": s.TREASURY, "order_dir": "asc"}))
+        self.assertEqual([r["block_number"] for r in out], [8673529, 9500000])
+        self.assertEqual([r["alpha_locked"] for r in out], [600000.0, 990000.0])
+        self.assertEqual(out[0]["perpetual"], 1)
+
+    def test_conviction_history_rows_skips_on_error_or_empty(self):
+        with mock.patch.object(s, "fetch_conviction_history", side_effect=RuntimeError("503")), \
+                mock.patch.object(s, "write_step_summary") as ws:
+            self.assertEqual(s.conviction_history_rows(), [])
+        ws.assert_called_once()
+        with mock.patch.object(s, "fetch_conviction_history", return_value=[]), \
+                mock.patch.object(s, "write_step_summary") as ws:
+            self.assertEqual(s.conviction_history_rows(), [])
+        ws.assert_called_once()
 
 
 if __name__ == "__main__":

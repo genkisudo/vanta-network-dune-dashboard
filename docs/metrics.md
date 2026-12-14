@@ -6,6 +6,16 @@ and link here. When a definition changes, update this file first.
 
 Status: **live** = on the Dune dashboard; **planned** = agreed, not built yet.
 
+## SN8 Token Locks & Burns
+
+| Metric | Definition | Source → table | Status |
+|---|---|---|---|
+| SN8 Locked + Burned | Vanta owner-wallet (`5F6tnxzA…jw8y`) perpetual conviction lock (`alpha_locked`) plus cumulative SN8 `burn_alpha` calls (100% from Vanta's burn coldkey `5EjfvkK5…7jc5`). Other coldkeys' locks are excluded. Hero tile shows USD at current SN8/USD price; table and charts show α | `vanta_conviction_snapshot` + `taostats_sn8_alpha_burns` → `dune/locks_burns.sql` | live |
+| 30-Day Increase | Rolling 30-day change in Locked + Burned α: `(current_locked − locked_30d_ago) + burned_in_last_30d`, anchored to `vanta_conviction_snapshot.ts`. Hero tile shows that α increase valued at the current SN8/USD price (so it reflects token accumulation, not price swings) | `vanta_conviction_snapshot`, `vanta_conviction_history`, `taostats_sn8_alpha_burns` → `dune/locks_burns.sql` | live |
+| % of 21M Max Supply | `(Locked + Burned α) ÷ 21,000,000 × 100`. Max supply is 21M SN8 α; next halving is approximately December 2029 | `dune/locks_burns.sql` | live |
+| SN8 Locked + Burned over time (chart) | Monthly stacked area chart of end-of-month owner conviction lock + cumulative SN8 α burned since Jan 2026 | `vanta_conviction_history`, `vanta_conviction_snapshot`, `taostats_sn8_alpha_burns` → `dune/locks_burns_monthly.sql` | live |
+| SN8 Alpha Burned per month (chart) | Monthly SN8 `burn_alpha` total (columns) + cumulative burned α (line, right axis). The current month is partial | `taostats_sn8_alpha_burns` → `dune/burns_monthly.sql` | live |
+
 ## Payouts
 
 | Metric | Definition | Source → table | Status |

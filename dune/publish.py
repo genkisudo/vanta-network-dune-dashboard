@@ -79,10 +79,10 @@ QUERIES = [  # (key, query name, viz name, viz options)
         ("verified_payouts", "Payouts verified on Base"), ("verified_usd", "Verified (USD)"),
         ("verified_pct", "Verified (%)"), ("checked_through", "Checked through (UTC)"),
         hidden=("base_payouts",))),
-    ("sn8_payouts", "Vanta SN8 payouts on Bittensor", "Payouts in SN8 on Bittensor", cols(
+    ("sn8_payouts", "Vanta SN8 payouts on Bittensor", "Payouts in SN8 on Bittensor", {**cols(
         ("ts", "Paid (UTC)"), ("amount_usd", "USD"), ("alpha", "SN8 α"), ("status", "Status"),
         ("subaccount_id", "Subaccount"), ("funding_tx", "From miner wallet (hop 1)"), ("payout_tx", "To trader (hop 2)"),
-        hidden=("verified_usd", "verified_payouts", "sn8_payouts"))),
+        hidden=("verified_usd", "verified_payouts", "sn8_payouts")), "itemsPerPage": 5}),
     ("eval_sales", "Vanta evaluation sales", "Evaluation sales", cols(
         ("net_usd", "Net sales (USD, lifetime)"), ("sales", "Evaluations sold"), ("card_net_usd", "Card, net (USD)"),
         ("crypto_usd", "Crypto (USD)"), ("last_30d_usd", "Last 30 days (USD)"), ("avg_sale_usd", "Average sale (USD)"),
@@ -97,6 +97,29 @@ QUERIES = [  # (key, query name, viz name, viz options)
             "crypto_usd": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Crypto", "color": "#9E9E9E"},
             "cumulative_usd": {"type": "line", "yAxis": 1, "zIndex": 1, "name": "Cumulative", "color": "#555555",
                                "stacking": None}}}),
+    ("locks_burns", "Vanta SN8 token locks and burns", "SN8 Locks & Burns", cols(
+        ("locked_and_burned_alpha", "Locked + Burned (α)"), ("increase_30d_alpha", "30d Δ (α)"),
+        ("increase_30d_pct", "30d Δ (%)"), ("pct_of_max_supply", "% of 21M"),
+        ("pct_of_total_alpha", "% minted"), ("alpha_locked", "Locked (α)"),
+        ("alpha_burned", "Burned (α)"), ("locked_30d_delta", "Locked 30d Δ"),
+        ("burned_30d", "Burned 30d"), ("locked_and_burned_usd", "Value (USD)"),
+        ("as_of", "As of (UTC)"), hidden=("increase_30d_usd",))),
+    ("locks_burns_monthly", "Vanta SN8 locked and burned over time", "SN8 Locked + Burned over time (α)", {
+        "globalSeriesType": "area", "sortX": True, "legend": {"enabled": True}, "series": {"stacking": "stack"},
+        "xAxis": {"title": {"text": "Month"}},
+        "yAxis": [{"title": {"text": "SN8 α (cumulative)"}}],
+        "columnMapping": {"month": "x", "locked_alpha": "y", "cumulative_burned_alpha": "y"},
+        "seriesOptions": {
+            "locked_alpha": {"type": "area", "yAxis": 0, "zIndex": 0, "name": "Locked in conviction", "color": "#111111"},
+            "cumulative_burned_alpha": {"type": "area", "yAxis": 0, "zIndex": 1, "name": "Burned (cumulative)", "color": "#9E9E9E"}}}),
+    ("burns_monthly", "Vanta SN8 monthly alpha burns", "SN8 Alpha Burned per month (α)", {
+        "globalSeriesType": "column", "sortX": True, "legend": {"enabled": True}, "series": {"stacking": None},
+        "xAxis": {"title": {"text": "Month"}},
+        "yAxis": [{"title": {"text": "Burned per month (α)"}}, {"title": {"text": "Cumulative burned (α)"}, "opposite": True}],
+        "columnMapping": {"month": "x", "burned_alpha": "y", "cumulative_burned_alpha": "y"},
+        "seriesOptions": {
+            "burned_alpha": {"type": "column", "yAxis": 0, "zIndex": 0, "name": "Burned per month", "color": "#111111"},
+            "cumulative_burned_alpha": {"type": "line", "yAxis": 1, "zIndex": 1, "name": "Cumulative burned", "color": "#9E9E9E"}}}),
 ]
 
 
@@ -142,6 +165,14 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
     ("tile_volume", "network", "30-day notional volume",
      dict(counter("volume_30d_usd_bn", "All orders, ~24 h delay", "$"), stringDecimal=2,
           stringSuffix="B")),
+    ("tile_locked_burned", "locks_burns", "SN8 Locked + Burned",
+     counter("locked_and_burned_usd", "Owner conviction lock + all SN8 burns (current price)", "$")),
+    ("tile_locked_burned_30d", "locks_burns", "30-Day Increase",
+     dict(counter("increase_30d_usd", "Rolling 30-day locked + burned α (current price)", "$"),
+          coloredPositiveValues=True)),
+    ("tile_pct_max_supply", "locks_burns", "% of 21M Max Supply",
+     dict(counter("pct_of_max_supply", "Locked + burned vs. 21M cap (next halving ~Dec 2029)"),
+          stringDecimal=2, stringSuffix="%")),
 ]
 
 calls = [0]

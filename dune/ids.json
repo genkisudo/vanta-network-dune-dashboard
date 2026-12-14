@@ -100,5 +100,26 @@
   },
   "tile_sn8_verified": {
     "viz_id": 13352449
+  },
+  "locks_burns": {
+    "query_id": 9303795,
+    "viz_id": 13363426
+  },
+  "locks_burns_monthly": {
+    "query_id": 9303801,
+    "viz_id": 13363430
+  },
+  "burns_monthly": {
+    "query_id": 9303802,
+    "viz_id": 13363432
+  },
+  "tile_locked_burned": {
+    "viz_id": 13363436
+  },
+  "tile_locked_burned_30d": {
+    "viz_id": 13363437
+  },
+  "tile_pct_max_supply": {
+    "viz_id": 13363439
   }
 }
