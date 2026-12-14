@@ -14,4 +14,8 @@ if [ -f state/sn8_burns.json ]; then  # the cache after this run = the full burn
   r=$(ls raw_out | sort | tail -1); dst="$out/seed/${r:0:4}/${r:4:2}/${r:6:2}"
   mkdir -p "$dst" && gzip -c state/sn8_burns.json > "$dst/sn8_burns_$r.json.gz"
 fi
+if [ -f state/sn8_payout_txs.json ]; then  # cached SN8 payout extrinsics for vanta_sn8_payout_verification
+  r=$(ls raw_out | sort | tail -1); dst="$out/seed/${r:0:4}/${r:4:2}/${r:6:2}"
+  mkdir -p "$dst" && gzip -c state/sn8_payout_txs.json > "$dst/sn8_payout_txs_$r.json.gz"
+fi
 echo "shadow bronze: $(find "$out" -type f | wc -l | tr -d ' ') files in $out"

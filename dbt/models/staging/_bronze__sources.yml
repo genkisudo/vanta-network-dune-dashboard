@@ -64,6 +64,10 @@ sources:
         freshness: null  # no envelope / fetched_at
         description: Full burns cache (dict keyed by burn_key), one gzipped copy per run.
         meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/seed/*/*/*/sn8_burns_*.json.gz', filename=true)"}
+      - name: sn8_payout_txs_seed
+        freshness: null  # no envelope / fetched_at
+        description: Full SN8 payout extrinsics cache (dict keyed by tx_hash), one gzipped copy per run.
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/seed/*/*/*/sn8_payout_txs_*.json.gz', filename=true)"}
       - name: daily_history
         loaded_at_field: "cast(json ->> 'synced_at' as timestamp)"
         description: One vanta_daily_history row per run (newest per day wins).
