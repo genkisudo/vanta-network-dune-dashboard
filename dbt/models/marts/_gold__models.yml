@@ -313,3 +313,39 @@ models:
               arguments:
                 values: [verified, funded_elsewhere, signed_by_reserve, to_vanta_wallet, tx_not_found]
 
+  - name: vanta_cashflow_monthly
+    description: Local analytical mart combining monthly evaluation sales (self-reported), on-chain payouts, and buybacks in USD.
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1}}
+    columns:
+      - {name: month, data_type: timestamp, data_tests: [not_null, unique]}
+      - {name: eval_sales_usd, data_type: double, data_tests: [not_null]}
+      - {name: eval_card_usd, data_type: double, data_tests: [not_null]}
+      - {name: eval_crypto_usd, data_type: double, data_tests: [not_null]}
+      - {name: eval_sales_count, data_type: bigint, data_tests: [not_null]}
+      - {name: onchain_payouts_usd, data_type: double, data_tests: [not_null]}
+      - {name: onchain_payouts_count, data_type: bigint, data_tests: [not_null]}
+      - {name: buyback_received_usd, data_type: double, data_tests: [not_null]}
+      - {name: buyback_deployed_usd, data_type: double, data_tests: [not_null]}
+      - {name: net_eval_minus_payouts_usd, data_type: double, data_tests: [not_null]}
+      - {name: cum_eval_sales_usd, data_type: double, data_tests: [not_null]}
+      - {name: cum_onchain_payouts_usd, data_type: double, data_tests: [not_null]}
+      - {name: cum_buyback_deployed_usd, data_type: double, data_tests: [not_null]}
+      - {name: cum_net_eval_minus_payouts_usd, data_type: double, data_tests: [not_null]}
+
+  - name: vanta_locks_burns_monthly
+    description: Local analytical mart mirroring the SN8 Token Locks & Burns monthly series (owner conviction lock + SN8 burns, MoM increase, % of 21M max supply).
+    config: {contract: {enforced: true}}
+    data_tests:
+      - row_count_between: {arguments: {min: 1}}
+    columns:
+      - {name: month, data_type: timestamp, data_tests: [not_null, unique]}
+      - {name: locked_alpha, data_type: double, data_tests: [not_null]}
+      - {name: burned_alpha, data_type: double, data_tests: [not_null]}
+      - {name: burns_count, data_type: bigint, data_tests: [not_null]}
+      - {name: cumulative_burned_alpha, data_type: double, data_tests: [not_null]}
+      - {name: total_locked_and_burned_alpha, data_type: double, data_tests: [not_null]}
+      - {name: mom_increase_alpha, data_type: double, data_tests: [not_null]}
+      - {name: pct_of_max_supply, data_type: double, data_tests: [not_null]}
+
