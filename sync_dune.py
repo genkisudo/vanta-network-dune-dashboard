@@ -29,10 +29,20 @@ Raw landing: every API response of a run is saved untouched to raw_out/<run>/ (g
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
 including DUNE_NAMESPACE and DUNE_PRIVATE).
 """
-import calendar, csv, gzip, hashlib, io, json, logging, os, re, sys, threading, time
+import calendar, gzip, hashlib, json, logging, os, sys, threading, time  # noqa: F401
 from concurrent.futures import ThreadPoolExecutor
-from decimal import Decimal
 import requests
+
+from vanta_sync.storage import (
+    append_step_summary, load_dotenv_file, raw_run_name, save_raw_response, write_json_atomic,
+)
+from vanta_sync.transforms import (
+    build_history_row, build_sn8_verification, compute_funded_traders, compute_network_snapshot,
+    parse_burns, parse_buyback, parse_conviction, parse_conviction_history, parse_eval_sales,
+    parse_hl_vault, parse_outflows, parse_payout_totals, parse_pool_history, parse_reserve,
+    parse_snapshot, parse_treasury, parse_vanta_payouts,
+)
+from vanta_sync.units import burn_key, num, rao, ts  # noqa: F401
 
 BASE = "https://api.taostats.io"
 DUNE = "https://api.dune.com/api/v1"
@@ -92,15 +102,7 @@ def read_dune_target():
 
 
 def load_dotenv():
-    f = os.path.join(HERE, ".env")
-    if os.path.exists(f):
-        with open(f) as fh:
-            lines = fh.readlines()
-        for line in lines:
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                os.environ[k.strip()] = v.strip().strip('"').strip("'")  # .env wins over stale shell vars
+    load_dotenv_file(os.path.join(HERE, ".env"))
     read_dune_target()
 
 
@@ -110,56 +112,13 @@ log = logging.getLogger("sn8sync")
 _last_call = [0.0]
 stats = {"taostats_calls": 0}
 
-
-def rao(x):
-    return None if x in (None, "") else float(Decimal(str(x)) / Decimal(10**9))
-
-
-def num(x):
-    return None if x in (None, "") else float(x)
-
-
-def ts(x):  # '2026-11-02T16:04:00.000Z' -> '2026-11-02T16:04:00Z'
-    if not x:
-        return None
-    return x.split(".")[0].rstrip("Z") + "Z"
-
-
 _raw = {"dir": None, "n": 0}  # set by main(); None (tests, imports) = don't save
 _raw_lock = threading.Lock()   # two fetch threads (Taostats + other APIs) save raw files at the same time
 
 
 def raw_save(source, url, params, body):
-    """Save one untouched API response as raw_out/<run>/<NNN>_<source>_<path>.json.gz (envelope + body).
-    A text body (payouts.csv) is written byte-for-byte to its own <NNN>_<source>_<path>.<ext>.gz, so DuckDB can
-    read_csv it directly, and the envelope names it in `body_file`.
-    Never raises: losing a raw copy must not fail the sync. Keys are in headers, never in url/params."""
-    if not _raw["dir"] or any(url.endswith(x) or x + "?" in url for x in RAW_SKIP):
-        return
-    try:
-        with _raw_lock:  # unique, increasing NNN across both fetch threads
-            _raw["n"] += 1
-            n = _raw["n"]
-        slug = re.sub(r"[^A-Za-z0-9]+", "_", url.split("://")[-1].split("/", 1)[-1]).strip("_")[:80]
-        os.makedirs(_raw["dir"], exist_ok=True)
-        stem = f"{n:03d}_{source}_{slug}"
-        env = {"source": source, "url": url, "params": params or {}, "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-               "run": _raw.get("run"), "body": body}
-        if isinstance(body, str):
-            ext = url.rsplit(".", 1)[-1].lower() if "." in url.rsplit("/", 1)[-1] else "txt"
-            env["body"], env["body_file"] = None, f"{stem}.{ext}.gz"
-            with gzip.open(os.path.join(_raw["dir"], env["body_file"]), "wt", encoding="utf-8", newline="") as f:
-                f.write(body)
-        with gzip.open(os.path.join(_raw["dir"], stem + ".json.gz"), "wt", encoding="utf-8") as f:
-            json.dump(env, f, default=str)
-    except Exception as e:
-        log.warning("raw copy of %s not saved: %s", url, e)
-
-
-def raw_run_name():
-    """<YYYYMMDDTHHMMSSZ>_<tag>: sortable by start time, unique per CI attempt. The tag is sanitised (path-safe)."""
-    tag = re.sub(r"[^A-Za-z0-9-]+", "-", os.environ.get("RAW_RUN_ID") or "local").strip("-") or "local"
-    return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "_" + tag
+    """Save one untouched API response as raw_out/<run>/<NNN>_<source>_<path>.json.gz (envelope + body)."""
+    save_raw_response(_raw, _raw_lock, RAW_SKIP, log, source, url, params, body)
 
 
 def taostats(path, params):
@@ -260,11 +219,7 @@ def load_dune_state():
 
 
 def save_dune_state():
-    os.makedirs(os.path.dirname(DUNE_STATE), exist_ok=True)
-    tmp = DUNE_STATE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(_dune_state["tables"], f, indent=1, sort_keys=True)
-    os.replace(tmp, DUNE_STATE)
+    write_json_atomic(DUNE_STATE, _dune_state["tables"], indent=1, sort_keys=True)
 
 
 def write_shadow(name, body):
@@ -322,47 +277,20 @@ def replace_table(name, description, schema, rows, force=False, shadow=True):
 # ---------------- fetchers ----------------
 def fetch_pool_history():
     rows = paged("/v1/subnets/pools/history", {"netuid": NETUID, "frequency": "by_day", "order_dir": "asc"})
-    out = [{
-        "ts": ts(d["timestamp"]), "block_number": d["block_number"],
-        "alpha_price_tao": num(d.get("price")), "market_cap_tao": rao(d.get("market_cap")),
-        "liquidity_tao": rao(d.get("liquidity")), "tao_in_pool": rao(d.get("tao_in_pool")),
-        "alpha_in_pool": rao(d.get("alpha_in_pool")), "alpha_staked": rao(d.get("alpha_staked")),
-        "total_alpha": rao(d.get("total_alpha")), "root_prop": num(d.get("root_prop")),
-    } for d in rows]
-    return sorted({r["block_number"]: r for r in out}.values(), key=lambda r: r["block_number"])
+    return parse_pool_history(rows)
 
 
 def fetch_snapshot():
     p = taostats("/v1/subnets/pools", {"netuid": NETUID})["data"][0]
     a = (taostats("/v1/subnets/pools/aggregate", {"netuid": NETUID}).get("data") or [{}])[0]
-    return [{
-        "ts": ts(p["timestamp"]), "block_number": p["block_number"], "netuid": NETUID, "name": "Vanta",
-        "alpha_price_tao": num(p.get("price")), "market_cap_tao": rao(p.get("market_cap")),
-        "liquidity_tao": rao(p.get("liquidity")), "tao_in_pool": rao(p.get("tao_in_pool")),
-        "alpha_in_pool": rao(p.get("alpha_in_pool")), "alpha_staked": rao(p.get("alpha_staked")),
-        "total_alpha": rao(p.get("total_alpha")), "root_prop": num(p.get("root_prop")),
-        "tao_volume_24h": rao(a.get("tao_volume_24_hr")), "tao_buy_volume_24h": rao(a.get("tao_buy_volume_24_hr")),
-        "tao_sell_volume_24h": rao(a.get("tao_sell_volume_24_hr")), "alpha_volume_24h": rao(a.get("alpha_volume_24_hr")),
-        "buys_24h": a.get("buys_24_hr"), "sells_24h": a.get("sells_24_hr"),
-        "buyers_24h": a.get("buyers_24_hr"), "sellers_24h": a.get("sellers_24_hr"),
-        "high_24h_tao": num(a.get("highest_price_24_hr")), "low_24h_tao": num(a.get("lowest_price_24_hr")),
-        "price_chg_1h_pct": num(a.get("price_change_1_hour")), "price_chg_1d_pct": num(a.get("price_change_1_day")),
-        "price_chg_1w_pct": num(a.get("price_change_1_week")), "price_chg_1m_pct": num(a.get("price_change_1_month")),
-        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }]
+    return parse_snapshot(p, a, NETUID)
 
 
 def fetch_outflows():
     since = calendar.timegm(time.strptime(PAYOUTS_SINCE, "%Y-%m-%d"))
     rows = paged("/v1/subnets/stake-events", {"coldkey": RESERVE, "netuid": NETUID, "is_transfer": "true",
                                               "timestamp_start": since, "order_dir": "asc"})
-    # action=unstake + is_transfer = alpha moved from the reserve to transfer_address
-    out = [{
-        "ts": ts(d["timestamp"]), "block_number": d["block_number"], "extrinsic_id": d.get("extrinsic_id"),
-        "recipient": d["transfer_address"], "hotkey": d["hotkey"], "alpha": rao(d["alpha"]),
-        "tao_value": rao(d.get("amount")), "usd_value": num(d.get("usd")), "alpha_price_tao": num(d.get("alpha_price_in_tao")),
-    } for d in rows if d["action"] == "unstake" and d.get("transfer_address") and d["transfer_address"] not in INTERNAL]
-    return sorted({(r["extrinsic_id"] or "", r["hotkey"]): r for r in out}.values(), key=lambda r: (r["block_number"], r["extrinsic_id"] or ""))
+    return parse_outflows(rows, INTERNAL)
 
 
 SN8_TX_STATE = os.path.join(HERE, "state", "sn8_payout_txs.json")  # {tx_hash: extrinsic}; a tx never changes, so look up once
@@ -381,71 +309,22 @@ def fetch_sn8_txs(payouts):
         data = taostats("/v1/extrinsics", {"hash": h, "include_args": "true"}).get("data") or []
         if data:  # not indexed yet: try again next run
             cache[h] = data[0]
-    os.makedirs(os.path.dirname(SN8_TX_STATE), exist_ok=True)
-    tmp = SN8_TX_STATE + ".tmp"
-    with open(tmp, "w") as fh:
-        json.dump(cache, fh)
-    os.replace(tmp, SN8_TX_STATE)
+    write_json_atomic(SN8_TX_STATE, cache)
     return cache
 
 
 def sn8_verification(payouts, txs, outflows):
-    """One row per SN8 ledger payout. A trader payout on SN8 is two hops: RESERVE -> per-trader coldkey -> trader address,
-    and the ledger links the second hop (docs/sn8_payouts_trace.md). status:
-    verified          - the signer got >= the paid alpha from RESERVE in the 7 days before (vanta_reserve_outflows)
-    funded_elsewhere  - the signer wasn't funded by RESERVE in that window (e.g. by another trader coldkey)
-    signed_by_reserve - RESERVE sent it directly (one hop)
-    to_vanta_wallet   - the alpha went to a Vanta wallet (INTERNAL, e.g. the buyback wallet), not to an outside address
-    tx_not_found      - Taostats doesn't know the hash (yet)"""
-    rows = []
-    for p in payouts:
-        if p.get("network") != "Bittensor":
-            continue
-        e = txs.get(p["tx_hash"])
-        args = (e or {}).get("args") or {}
-        signer, recipient = (e or {}).get("signer_address"), args.get("destination_coldkey")
-        alpha = rao(args.get("alpha_amount")) if args.get("alpha_amount") is not None else None
-        tx_ts = ts(e["timestamp"]) if e else None
-        funding = []
-        if e and signer != RESERVE:
-            t1 = calendar.timegm(time.strptime(tx_ts, "%Y-%m-%dT%H:%M:%SZ"))
-            funding = [o for o in outflows if o["recipient"] == signer
-                       and 0 <= t1 - calendar.timegm(time.strptime(o["ts"], "%Y-%m-%dT%H:%M:%SZ")) <= SN8_FUND_WINDOW_S]
-        funded = sum(o["alpha"] for o in funding)
-        if not e:
-            status = "tx_not_found"
-        elif recipient in INTERNAL:
-            status = "to_vanta_wallet"
-        elif signer == RESERVE:
-            status = "signed_by_reserve"
-        elif alpha is not None and funded >= alpha * SN8_FUND_TOL:
-            status = "verified"
-        else:
-            status = "funded_elsewhere"
-        last = funding[-1] if funding else None
-        rows.append({
-            "ts": p["ts"], "amount_usd": p["amount_usd"], "subaccount_id": p["subaccount_id"], "tx_hash": p["tx_hash"],
-            "tx_ts": tx_ts, "block_number": (e or {}).get("block_number"), "extrinsic_id": (e or {}).get("id"),
-            "signer": signer, "recipient": recipient, "alpha": alpha,
-            "reserve_funded_alpha": round(funded, 9) if funding else None,
-            "funding_extrinsic_id": last["extrinsic_id"] if last else None, "funding_ts": last["ts"] if last else None,
-            "status": status,
-        })
-    return sorted(rows, key=lambda r: (r["ts"], r["tx_hash"], r["subaccount_id"] or ""))
+    return build_sn8_verification(
+        payouts, txs, outflows,
+        reserve=RESERVE, internal=INTERNAL, fund_window_s=SN8_FUND_WINDOW_S, fund_tol=SN8_FUND_TOL,
+    )
 
 
 def fetch_buyback():
     """Every SN8 stake event of the buyback wallet. direction: buy (alpha bought with TAO),
     transfer_in (alpha received), transfer_out (alpha sent away = 'deployed'). usd = value when it settled."""
     rows = paged("/v1/subnets/stake-events", {"coldkey": BUYBACK, "netuid": NETUID, "order_dir": "asc"})
-    out = [{
-        "ts": ts(d["timestamp"]), "block_number": d["block_number"], "extrinsic_id": d.get("extrinsic_id"),
-        "direction": ("transfer_in" if d["action"] == "stake" else "transfer_out") if d.get("is_transfer")
-        else ("buy" if d["action"] == "stake" else "sell"),
-        "counterparty": d.get("transfer_address"), "hotkey": d["hotkey"], "alpha": rao(d["alpha"]),
-        "tao_value": rao(d.get("amount")), "usd_value": num(d.get("usd")), "alpha_price_tao": num(d.get("alpha_price_in_tao")),
-    } for d in rows]
-    return sorted({(r["extrinsic_id"], r["hotkey"], r["direction"]): r for r in out}.values(), key=lambda r: (r["block_number"], r["extrinsic_id"] or ""))
+    return parse_buyback(rows)
 
 
 def verify_get(url):
@@ -473,15 +352,7 @@ def verify_get(url):
 
 
 def fetch_vanta_payouts():
-    rows = csv.DictReader(io.StringIO(verify_get(PAYOUTS_CSV_URL).text))
-    out = [{
-        "ts": ts(d["date_paid"]), "amount_usd": num(d["amount_usd"]), "network": d.get("network") or None,
-        "asset": d.get("asset") or None, "tx_hash": d["tx_hash"], "explorer_url": d.get("explorer_url") or None,
-        "subaccount_id": d.get("subaccount_id") or None, "subaccount_url": d.get("subaccount_url") or None,
-    } for d in rows
-        # on-chain only: 'reference'/'withheld' rows have no tx hash and can't be verified
-        if d.get("status") == "onchain" and d.get("tx_hash") and d["date_paid"][:10] >= PAYOUTS_SINCE]
-    return sorted({(r["tx_hash"], r["subaccount_id"], r["amount_usd"], r["ts"]): r for r in out}.values(), key=lambda r: r["ts"])  # one tx can pay several subaccounts
+    return parse_vanta_payouts(verify_get(PAYOUTS_CSV_URL).text, PAYOUTS_SINCE)
 
 
 def payout_excluded(row):
@@ -500,39 +371,14 @@ def without_excluded_payouts(rows):
 
 def fetch_payout_totals():
     """Vanta's official lifetime totals over all rails: on-chain crypto + bank (Stripe, not chain-verifiable)."""
-    j = verify_get(VERIFY_URL).json()
-    if not j.get("ok"):
-        raise RuntimeError(f"{VERIFY_URL}: ok=false")
-    c, rails = j.get("counters") or {}, {r.get("rail"): r.get("rewards") for r in j.get("rails") or []}
-    return [{
-        "paid_to_date_usd": num(c.get("paid_to_date_usd")), "rewards": c.get("rewards"),
-        "verifiable_rewards": c.get("verifiable_rewards"), "crypto_rewards": rails.get("crypto"),
-        "bank_rewards": rails.get("bank"), "traders_paid": c.get("traders_paid"),
-        "paying_since": ts(c["paying_since"]) if c.get("paying_since") else None,
-        "generated_at": ts(j["generated_at"]) if j.get("generated_at") else None,
-        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }]
+    return parse_payout_totals(verify_get(VERIFY_URL).json(), VERIFY_URL)
 
 
 def fetch_eval_sales():
     """Vanta's self-reported evaluation sales from /api/transparency: (daily rows, by-size rows, 1 totals row).
     Returns None on any failure or a zero total: like the HL vault step, it skips only its own tables."""
     try:
-        j = verify_get(TRANSPARENCY_URL).json()
-        d = j.get("data") if j.get("ok") else None
-        sales = (d or {}).get("sales") or {}
-        if not num(sales.get("netUsd")) or not sales.get("daily"):
-            raise RuntimeError("transparency: no sales total or daily rows")
-        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        daily = [{"day": r["date"][:10] + "T00:00:00Z", "usd": num(r.get("usd")), "card_usd": num(r.get("cardUsd")),
-                  "crypto_usd": num(r.get("cryptoUsd")), "sales": r.get("count")} for r in sales["daily"] if r.get("date")]
-        by_size = [{"size_usd": num(r.get("sizeUsd")), "sales": r.get("count"), "usd": num(r.get("usd"))}
-                   for r in ((d.get("evaluations") or {}).get("bySize") or [])]
-        totals = [{"net_usd": num(sales["netUsd"]), "card_net_usd": num(sales.get("cardNetUsd")),
-                   "crypto_usd": num(sales.get("cryptoUsd")), "sales": sales.get("count"),
-                   "last_30d_usd": num(sales.get("last30dUsd")), "since": d["sinceIso"][:10] + "T00:00:00Z" if d.get("sinceIso") else None,
-                   "as_of": ts(d["asOfIso"]) if d.get("asOfIso") else None, "synced_at": now}]
-        return sorted(daily, key=lambda r: r["day"]), by_size, totals
+        return parse_eval_sales(verify_get(TRANSPARENCY_URL).json())
     except Exception as e:
         log.warning("evaluation sales skipped: %s", e)
         write_step_summary(str(e), heading="Evaluation sales tables skipped", table="vanta_eval_sales_*")
@@ -542,16 +388,7 @@ def fetch_eval_sales():
 def fetch_reserve():
     a = taostats(f"/v1/accounts/{RESERVE}", {})["data"][0]
     tao_usd = num(taostats("/v1/price", {"asset": "tao"})["data"][0]["price"])
-    sn8 = [b for b in a.get("alpha_balances") or [] if b["netuid"] == NETUID]
-    alpha = sum(rao(b["balance"]) for b in sn8)
-    alpha_tao = sum(rao(b["balance_as_tao"]) for b in sn8)
-    free = rao(a.get("balance_free")) or 0.0
-    return [{
-        "ts": ts(a["timestamp"]), "block_number": a["block_number"], "wallet": RESERVE,
-        "alpha_balance": alpha, "alpha_value_tao": alpha_tao, "alpha_price_tao": alpha_tao / alpha if alpha else None,
-        "free_tao": free, "total_tao": alpha_tao + free, "tao_usd": tao_usd, "total_usd": (alpha_tao + free) * tao_usd,
-        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }]
+    return parse_reserve(a, tao_usd, RESERVE, NETUID)
 
 
 def fetch_conviction(tao_usd):
@@ -562,24 +399,10 @@ def fetch_conviction(tao_usd):
     the locked alpha. tao_usd is the same price fetch_treasury() just used, so this costs no extra price call.
     """
     locks = paged("/v1/subnets/conviction", {"netuid": NETUID, "order_by": "amount_locked", "order_dir": "desc"})
-    own = [d for d in locks if d.get("coldkey") == TREASURY]
-    if len(own) != 1:
-        log.warning("conviction: expected 1 SN8 lock for the treasury wallet, got %d of %d", len(own), len(locks))
-        return []
-    d = own[0]
-    alpha, tao, conv = rao(d.get("amount_locked")), rao(d.get("amount_tao")), rao(d.get("conviction"))
-    # The locked alpha stays in the treasury wallet's stake. This row is that slice, not a second balance.
-    return [{
-        "ts": ts(d.get("timestamp")), "block_number": d.get("block_number"),
-        "coldkey": d["coldkey"], "hotkey": d.get("hotkey"),
-        "alpha_locked": alpha, "tao_locked": tao, "conviction": conv,
-        "perpetual": int(bool(d.get("perpetual"))),
-        "is_owner_hotkey": int(bool(d.get("is_owner_hotkey"))),
-        "is_owner_coldkey": int(bool(d.get("is_owner_coldkey"))),
-        "tao_usd": tao_usd,
-        "locked_usd": None if tao is None or tao_usd is None else tao * tao_usd,
-        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }]
+    rows, own_count = parse_conviction(locks, tao_usd, TREASURY)
+    if own_count != 1:
+        log.warning("conviction: expected 1 SN8 lock for the treasury wallet, got %d of %d", own_count, len(locks))
+    return rows
 
 
 def conviction_rows(tao_usd):
@@ -604,16 +427,7 @@ def conviction_rows(tao_usd):
 def fetch_conviction_history():
     """Daily SN8 conviction lock history of the subnet owner wallet (TREASURY), deduplicated by block_number."""
     rows = paged("/v1/subnets/conviction/history", {"netuid": NETUID, "coldkey": TREASURY, "order_dir": "asc"})
-    out = [{
-        "ts": ts(d.get("timestamp")), "block_number": d["block_number"],
-        "coldkey": d["coldkey"], "hotkey": d.get("hotkey"),
-        "alpha_locked": rao(d.get("amount_locked")), "tao_locked": rao(d.get("amount_tao")),
-        "conviction": rao(d.get("conviction")),
-        "perpetual": int(bool(d.get("perpetual"))),
-        "is_owner_hotkey": int(bool(d.get("is_owner_hotkey"))),
-        "is_owner_coldkey": int(bool(d.get("is_owner_coldkey"))),
-    } for d in rows if d.get("coldkey") == TREASURY and d.get("amount_locked") not in (None, "")]
-    return sorted({r["block_number"]: r for r in out}.values(), key=lambda r: r["block_number"])
+    return parse_conviction_history(rows, TREASURY)
 
 
 def conviction_history_rows():
@@ -636,17 +450,7 @@ def fetch_treasury():
     """1 row: total balance of the TREASURY wallet in TAO and USD (free TAO + alpha on every subnet)."""
     a = taostats(f"/v1/accounts/{TREASURY}", {})["data"][0]
     tao_usd = num(taostats("/v1/price", {"asset": "tao"})["data"][0]["price"])
-    alphas = a.get("alpha_balances") or []
-    sn8_tao = sum(rao(b["balance_as_tao"]) for b in alphas if b["netuid"] == NETUID)
-    free = rao(a.get("balance_free")) or 0.0
-    alpha_tao = sum(rao(b["balance_as_tao"]) for b in alphas)  # all subnets
-    total = free + alpha_tao
-    return [{
-        "ts": ts(a["timestamp"]), "block_number": a["block_number"], "wallet": TREASURY,
-        "free_tao": free, "sn8_alpha_tao": sn8_tao, "other_alpha_tao": alpha_tao - sn8_tao, "total_tao": total,
-        "tao_usd": tao_usd, "total_usd": total * tao_usd,
-        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    }]
+    return parse_treasury(a, tao_usd, TREASURY, NETUID)
 
 
 def validator(path, params=None):
@@ -670,47 +474,15 @@ def validator(path, params=None):
 
 
 def funded_traders(collateral, eliminations):
-    """Subaccounts that ever held a funded account (docs/metrics.md): now in a FUNDED_BUCKETS bucket (/collateral/
-    current-state record), or eliminated while in one (/eliminations bucket_at_elimination). A set of hotkeys, so an
-    account found in both is counted once."""
-    now = {hk for hk, recs in collateral["data"].items() if "_" in hk
-           and any(isinstance(r, dict) and r.get("miner_bucket") in FUNDED_BUCKETS for r in recs or [])}
-    gone = {e.get("hotkey") for e in eliminations.get("eliminations") or []
-            if "_" in (e.get("hotkey") or "") and e.get("bucket_at_elimination") in FUNDED_BUCKETS}
-    return len(now | gone)
+    return compute_funded_traders(collateral, eliminations, FUNDED_BUCKETS)
 
 
 def network_snapshot(collateral, positions, now_ms, eliminations=None):
-    """Aggregates only. total_traders = entity subaccounts (hotkeys '<entity>_<n>') with a collateral record,
-    eliminated included (Vanta's "Traders Over Time"). volume_30d_usd = sum of |order value| (USD notional) over the
-    30 days ending at the newest order in the tier-0 positions file (which withholds the last 24 h).
-    funded_traders: see funded_traders(); 0 when /eliminations is missing or empty (the caller then skips)."""
-    traders = sum("_" in hk for hk in collateral["data"])
-    funded = funded_traders(collateral, eliminations) if (eliminations or {}).get("eliminations") else 0
-    orders = {o["order_uuid"]: o for m in positions.values() for p in m.get("positions") or [] for o in p.get("orders") or []
-              if o.get("order_uuid") and o.get("processed_ms")}  # malformed orders are ignored, not fatal
-    end = max((o["processed_ms"] for o in orders.values()), default=0)
-    start = end - 30 * DAY_MS
-    vol = sum(abs(o.get("value") or 0) for o in orders.values() if start < o["processed_ms"] <= end)
-    iso = lambda ms: time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(ms / 1000))
-    return [{"total_traders": traders, "funded_traders": funded, "volume_30d_usd": vol, "volume_window_start": iso(start),
-             "volume_window_end": iso(end), "data_lag_hours": round((now_ms - end) / 3.6e6, 1), "synced_at": iso(now_ms)}]
+    return compute_network_snapshot(collateral, positions, now_ms, eliminations, FUNDED_BUCKETS, DAY_MS)
 
 
 def write_step_summary(reason, heading="Validator table skipped", table="vanta_network_snapshot"):
-    """Append a note to the GitHub Actions step summary and to ALERTS_FILE (the workflow turns that file into a
-    "Sync alert" issue). No-op locally, and a write error must not fail the run."""
-    text = (f"### {heading}\n\n"
-            f"`{table}` was not updated. The last good rows on Dune were left in place.\n\n"
-            f"Reason: {reason}\n")
-    for path in (os.environ.get("GITHUB_STEP_SUMMARY"), os.environ.get("ALERTS_FILE")):
-        if not path:
-            continue
-        try:
-            with open(path, "a", encoding="utf-8") as f:
-                f.write(text)
-        except OSError as e:
-            log.warning("could not write %s: %s", path, e)
+    append_step_summary(log, reason, heading=heading, table=table)
 
 
 def fetch_network_snapshot():
@@ -759,33 +531,11 @@ def fetch_hl_vault():
             raise RuntimeError(f"hyperliquid vaultDetails -> HTTP {r.status_code}: {r.text[:200]}")
         j = r.json()
         raw_save("hyperliquid", HL_INFO_URL, {"type": "vaultDetails", "vaultAddress": HL_VAULT}, j)
-        port = dict(j.get("portfolio") or [])
-
-        def last(period, key):
-            h = (port.get(period) or {}).get(key) or []
-            return (h[-1][0], num(h[-1][1])) if h else (None, None)
-
-        as_of_ms, value = last("allTime", "accountValueHistory")
-        if not value:
-            raise RuntimeError("hyperliquid vault: no account value")
-        return [{
-            "vault_address": HL_VAULT, "name": j.get("name"), "leader": j.get("leader"),
-            "account_value_usd": value, "pnl_all_time_usd": last("allTime", "pnlHistory")[1],
-            "pnl_30d_usd": last("month", "pnlHistory")[1], "pnl_7d_usd": last("week", "pnlHistory")[1],
-            "pnl_24h_usd": last("day", "pnlHistory")[1], "volume_all_time_usd": num((port.get("allTime") or {}).get("vlm")),
-            "leader_commission": num(j.get("leaderCommission")), "leader_fraction": num(j.get("leaderFraction")),
-            "apr": num(j.get("apr")), "is_closed": int(bool(j.get("isClosed"))),
-            "as_of": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(as_of_ms / 1000)),
-            "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        }]
+        return parse_hl_vault(j, HL_VAULT)
     except Exception as e:
         log.warning("hyperliquid vault skipped: %s", e)
         write_step_summary(str(e), heading="Hyperliquid vault table skipped", table="hl_vault_snapshot")
         return None
-
-
-def burn_key(d):
-    return f'{d["block_number"]}|{d.get("extrinsic_id")}|{d["hotkey"]}|{d["coldkey"]}|{d["amount"]}'
 
 
 def fetch_burns(full):
@@ -802,38 +552,13 @@ def fetch_burns(full):
     new = paged("/v1/subnets/burns", params)
     for d in new:
         cache[burn_key(d)] = d
-    os.makedirs(os.path.dirname(STATE), exist_ok=True)
-    tmp = STATE + ".tmp"
-    with open(tmp, "w") as fh:
-        json.dump(cache, fh)
-    os.replace(tmp, STATE)
-    rows = [{
-        "ts": ts(d["timestamp"]), "block_number": d["block_number"], "extrinsic_id": d.get("extrinsic_id"),
-        "hotkey": d["hotkey"], "coldkey": d["coldkey"], "alpha_burned": rao(d["amount"]),
-        "tao_value": rao(d.get("tao_value")),
-    } for d in cache.values()]
-    return sorted(rows, key=lambda r: (r["block_number"], r["extrinsic_id"] or ""))
+    write_json_atomic(STATE, cache)
+    return parse_burns(cache)
 
 
 # ---------------- daily history (append-only) ----------------
 def history_row(snap, payouts, totals, reserve, treasury, network, conviction=None):
-    """1 row of today's headline numbers. Snapshot tables are overwritten daily; this row keeps them over time.
-
-    conviction is the row this run accepted. A miss or a rejected move passes [] and the lock columns stay NULL.
-    """
-    s, r, t, n = snap[0], reserve[0], treasury[0], (network or [{}])[0]
-    c0 = (conviction or [{}])[0]
-    return {
-        "synced_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "alpha_price_tao": s.get("alpha_price_tao"), "market_cap_tao": s.get("market_cap_tao"), "tao_usd": r.get("tao_usd"),
-        "reserve_alpha": r.get("alpha_balance"), "reserve_sn8_usd": r.get("total_usd"),
-        "treasury_tao": t.get("total_tao"), "treasury_usd": t.get("total_usd"),
-        "onchain_payouts": len(payouts), "onchain_paid_usd": sum(p["amount_usd"] or 0 for p in payouts),
-        "paid_all_rails_usd": totals[0].get("paid_to_date_usd"), "payouts_all_rails": totals[0].get("rewards"),
-        "total_traders": n.get("total_traders"), "funded_traders": n.get("funded_traders"),  # NULL if the validator
-        "volume_30d_usd": n.get("volume_30d_usd"),                                            # step was skipped
-        "conviction_alpha": c0.get("alpha_locked"), "locked_usd": c0.get("locked_usd"),       # NULL if the lock was skipped
-    }
+    return build_history_row(snap, payouts, totals, reserve, treasury, network, conviction)
 
 
 def append_history(row):
@@ -916,11 +641,7 @@ def save_baseline(last, cur):
     """After a fully successful run. Fields missing this run (None, e.g. eval sales skipped) keep the last value."""
     row = {**(last or {}), **{k: v for k, v in cur.items() if v is not None},
            "saved_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}
-    os.makedirs(os.path.dirname(BASELINE), exist_ok=True)
-    tmp = BASELINE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(row, f)
-    os.replace(tmp, BASELINE)
+    write_json_atomic(BASELINE, row)
 
 
 from vanta_sync.schemas import (  # noqa: E402, F401
