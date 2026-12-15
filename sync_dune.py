@@ -29,13 +29,14 @@ Raw landing: every API response of a run is saved untouched to raw_out/<run>/ (g
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
 including DUNE_NAMESPACE and DUNE_PRIVATE).
 """
-import calendar, csv, gzip, hashlib, io, json, logging, os, re, sys, threading, time
+import calendar, csv, gzip, io, json, logging, os, re, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from decimal import Decimal
 import requests
+from vanta_sync import dune as _dune_mod
 
 BASE = "https://api.taostats.io"
-DUNE = "https://api.dune.com/api/v1"
+DUNE = _dune_mod.DUNE
 NETUID = 8
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state", "sn8_burns.json")
@@ -211,37 +212,13 @@ def paged(path, params, max_pages=100):
 
 
 # ---------------- Dune ----------------
-DUNE_GAP = 3.0          # seconds between Dune upload calls (free plan 429s on bursts)
+DUNE_GAP = _dune_mod.DUNE_GAP
 _last_dune = [0.0]
 
 
 def dune(method, path, **kw):
-    h = kw.pop("headers", {})
-    h["X-DUNE-API-KEY"] = os.environ["DUNE_API_KEY"]
-    for attempt in range(MAX_429_RETRIES + 1):
-        wait = DUNE_GAP - (time.time() - _last_dune[0])
-        if wait > 0:
-            time.sleep(wait)
-        _last_dune[0] = time.time()
-        try:
-            r = requests.request(method, DUNE + path, headers=h, timeout=120, **kw)
-        except requests.RequestException as e:
-            if attempt < 2:
-                log.warning("Dune %s %s error: %s, retrying in 30s (attempt %d)", method, path, e, attempt + 1)
-                time.sleep(30)
-                continue
-            raise RuntimeError(f"Dune {method} {path}: {e}") from e
-        if r.status_code == 429 and attempt < MAX_429_RETRIES:
-            log.warning("429 from Dune on %s %s, backing off 60s (attempt %d)", method, path, attempt + 1)
-            time.sleep(60)
-            continue
-        if r.status_code >= 500 and attempt < 2:
-            log.warning("%s from Dune on %s %s, retrying in 30s (attempt %d)", r.status_code, method, path, attempt + 1)
-            time.sleep(30)
-            continue
-        if r.status_code >= 300:
-            raise RuntimeError(f"Dune {method} {path} -> HTTP {r.status_code}: {r.text[:400]}")
-        return r.json() if r.text else {}
+    return _dune_mod.dune_request(method, path, last_dune=_last_dune, base_url=DUNE, gap=DUNE_GAP,
+                                  max_429_retries=MAX_429_RETRIES, **kw)
 
 
 DUNE_STATE = os.path.join(HERE, "state", "dune_tables.json")  # {table: sha256 of the last upload}; restored with state/
@@ -250,73 +227,23 @@ _dune_state = {"tables": None, "force": False, "dry": False, "dbt": set()}  # ma
 
 
 def load_dune_state():
-    if _dune_state["tables"] is None:
-        try:
-            with open(DUNE_STATE) as f:
-                _dune_state["tables"] = json.load(f)
-        except (OSError, ValueError):
-            _dune_state["tables"] = {}  # missing / unreadable: every table gets the full create -> clear -> insert
-    return _dune_state["tables"]
+    return _dune_mod.load_state(_dune_state, DUNE_STATE)
 
 
 def save_dune_state():
-    os.makedirs(os.path.dirname(DUNE_STATE), exist_ok=True)
-    tmp = DUNE_STATE + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(_dune_state["tables"], f, indent=1, sort_keys=True)
-    os.replace(tmp, DUNE_STATE)
+    return _dune_mod.save_state(_dune_state, DUNE_STATE)
 
 
 def write_shadow(name, body):
-    """This run's rows for `name`, exactly as sent to Dune, for the dbt shadow comparison. Never raises."""
-    try:
-        os.makedirs(SHADOW_OUT, exist_ok=True)
-        with open(os.path.join(SHADOW_OUT, name + ".ndjson"), "wb") as f:
-            f.write(body)
-    except OSError as e:
-        log.warning("shadow copy of %s not saved: %s", name, e)
+    return _dune_mod.write_shadow(SHADOW_OUT, name, body)
 
 
 def replace_table(name, description, schema, rows, force=False, shadow=True):
-    """create (only if not known to exist) -> clear -> insert. Skipped (0 calls) if the rows and schema are
-    byte-identical to the last successful upload of this table. force=True (or --full) always uploads."""
-    full = f"dune.{NS}.{name}"
-    body = "\n".join(json.dumps(r) for r in rows).encode()
-    if shadow:
-        write_shadow(name, body)
-    if _dune_state["dry"]:
-        log.info("dune %s: --no-dune, %d rows not uploaded", name, len(rows))
-        return full
-    known = load_dune_state()
-    digest = hashlib.sha256(json.dumps([NS, description, schema], sort_keys=True).encode() + b"\0" + body).hexdigest()
-    if known.get(name) == digest and not (force or _dune_state["force"]):
-        log.info("dune %s: unchanged since the last upload (%d rows), skipped", name, len(rows))
-        return full
-
-    def create():
-        res = dune("POST", "/uploads", json={"namespace": NS, "table_name": name, "description": description,
-                                             "is_private": PRIVATE, "schema": schema})
-        log.info("dune table %s: %s", res.get("full_name"), "exists" if res.get("already_existed") else "created")
-
-    if name not in known:
-        create()
-    try:
-        dune("POST", f"/uploads/{NS}/{name}/clear")
-    except RuntimeError as e:
-        if "HTTP 404" not in str(e):
-            raise
-        log.warning("dune %s: not found on clear, creating it", name)  # deleted on Dune since the last upload
-        create()
-        dune("POST", f"/uploads/{NS}/{name}/clear")
-    known.pop(name, None)  # cleared: until the insert succeeds, never skip this table
-    save_dune_state()
-    ins = dune("POST", f"/uploads/{NS}/{name}/insert", data=body, headers={"Content-Type": "application/x-ndjson"})
-    if ins.get("rows_written") is not None and int(ins["rows_written"]) != len(rows):
-        raise RuntimeError(f"{name}: wrote {ins.get('rows_written')} rows, expected {len(rows)}")
-    log.info("dune insert %s: %s", name, ins)
-    known[name] = digest
-    save_dune_state()
-    return full
+    return _dune_mod.replace_table(
+        name, description, schema, rows, ns=NS, private=PRIVATE, state=_dune_state, dune_fn=dune,
+        load_state_fn=load_dune_state, save_state_fn=save_dune_state, write_shadow_fn=write_shadow,
+        force=force, shadow=shadow,
+    )
 
 
 # ---------------- fetchers ----------------
