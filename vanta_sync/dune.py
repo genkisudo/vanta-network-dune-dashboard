@@ -6,7 +6,7 @@ import os
 import time
 import requests
 
-log = logging.getLogger("sn8_dune")
+log = logging.getLogger("sn8sync")
 
 DUNE = "https://api.dune.com/api/v1"
 DUNE_GAP = 3.0          # seconds between Dune upload calls (free plan 429s on bursts)
