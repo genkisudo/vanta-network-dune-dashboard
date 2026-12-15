@@ -29,12 +29,13 @@ Raw landing: every API response of a run is saved untouched to raw_out/<run>/ (g
 Keys may also be put in a .env file next to this script (KEY=value lines; .env overrides the shell env,
 including DUNE_NAMESPACE and DUNE_PRIVATE).
 """
-import calendar, gzip, hashlib, json, logging, os, sys, threading, time  # noqa: F401
+import calendar, gzip, json, logging, os, sys, threading, time  # noqa: F401
 from concurrent.futures import ThreadPoolExecutor
 import requests
-
+from vanta_sync import dune as _dune_mod
+from vanta_sync import taostats as _taostats_mod
 from vanta_sync.storage import (
-    append_step_summary, load_dotenv_file, raw_run_name, save_raw_response, write_json_atomic,
+    append_step_summary, load_dotenv_file, raw_run_name, write_json_atomic,  # noqa: F401
 )
 from vanta_sync.transforms import (
     build_history_row, build_sn8_verification, compute_funded_traders, compute_network_snapshot,
@@ -44,8 +45,8 @@ from vanta_sync.transforms import (
 )
 from vanta_sync.units import burn_key, num, rao, ts  # noqa: F401
 
-BASE = "https://api.taostats.io"
-DUNE = "https://api.dune.com/api/v1"
+BASE = _taostats_mod.BASE
+DUNE = _dune_mod.DUNE
 NETUID = 8
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state", "sn8_burns.json")
@@ -56,8 +57,8 @@ RAW_OUT = os.path.join(HERE, "raw_out")  # untouched API responses of this run; 
 RAW_SKIP = ("/miner-positions",)         # per-trader positions (~1 GB parsed): never stored, aggregates only
 # Run folder = <UTC start>_<RAW_RUN_ID>. CI sets RAW_RUN_ID=gh<run_id>-<attempt>: each attempt gets its own name, so
 # re-copying a folder is a no-op and no two runs share one. Local runs are tagged "local" (they never upload).
-MIN_GAP = 13.0          # seconds between Taostats calls (~4.6/min, under the ~5/min limit)
-MAX_429_RETRIES = 4
+MIN_GAP = _taostats_mod.MIN_GAP
+MAX_429_RETRIES = _taostats_mod.MAX_429_RETRIES
 OVERLAP_BLOCKS = 600    # re-fetch the last ~2h of burns each run to catch late indexing
 
 BUYBACK = "5CXSLbyK5SRB9ZoRJzEqhs2bP3DQTwVaXp7WWLCBTDyNmKfK"   # Vanta buyback wallet
@@ -117,90 +118,28 @@ _raw_lock = threading.Lock()   # two fetch threads (Taostats + other APIs) save 
 
 
 def raw_save(source, url, params, body):
-    """Save one untouched API response as raw_out/<run>/<NNN>_<source>_<path>.json.gz (envelope + body)."""
-    save_raw_response(_raw, _raw_lock, RAW_SKIP, log, source, url, params, body)
+    return _taostats_mod.raw_save(source, url, params, body, raw_state=_raw, raw_lock=_raw_lock, raw_skip=RAW_SKIP)
 
 
 def taostats(path, params):
-    key = os.environ["TAOSTATS_API_KEY"]
-    for attempt in range(MAX_429_RETRIES + 1):
-        wait = MIN_GAP - (time.time() - _last_call[0])
-        if wait > 0:
-            time.sleep(wait)
-        _last_call[0] = time.time()
-        stats["taostats_calls"] += 1
-        t = time.time()
-        try:
-            r = requests.get(BASE + path, params=params, headers={"Authorization": key, "accept": "application/json"}, timeout=60)
-        except requests.RequestException as e:
-            if attempt < 2:
-                log.warning("Taostats %s error: %s, retrying in 30s (attempt %d)", path, e, attempt + 1)
-                time.sleep(30)
-                continue
-            raise RuntimeError(f"Taostats {path}: {e}") from e
-        if time.time() - t > 20:
-            log.warning("slow Taostats call %s: %.0fs", path, time.time() - t)
-        if r.status_code == 429:
-            if attempt < MAX_429_RETRIES:
-                log.warning("429 from Taostats on %s, backing off 60s (attempt %d)", path, attempt + 1)
-                time.sleep(60)
-                continue
-            break
-        if r.status_code >= 500 and attempt < 2:
-            log.warning("%s from Taostats on %s, retrying in 30s", r.status_code, path)
-            time.sleep(30)
-            continue
-        if r.status_code != 200:
-            raise RuntimeError(f"Taostats {path} -> HTTP {r.status_code}: {r.text[:300]}")
-        j = r.json()
-        raw_save("taostats", BASE + path, params, j)
-        return j
-    raise RuntimeError(f"Taostats {path}: still rate limited after {MAX_429_RETRIES} retries")
+    return _taostats_mod.taostats_get(
+        path, params, last_call=_last_call, stats=stats, raw_save_fn=raw_save,
+        base_url=BASE, min_gap=MIN_GAP, max_429_retries=MAX_429_RETRIES,
+    )
 
 
 def paged(path, params, max_pages=100):
-    rows, page = [], 1
-    while True:
-        j = taostats(path, dict(params, page=page, limit=200))
-        rows += j.get("data", [])
-        nxt = (j.get("pagination") or {}).get("next_page")
-        if not nxt or page >= max_pages:
-            return rows
-        page = nxt
+    return _taostats_mod.paged(path, params, fetch_fn=taostats, max_pages=max_pages)
 
 
 # ---------------- Dune ----------------
-DUNE_GAP = 3.0          # seconds between Dune upload calls (free plan 429s on bursts)
+DUNE_GAP = _dune_mod.DUNE_GAP
 _last_dune = [0.0]
 
 
 def dune(method, path, **kw):
-    h = kw.pop("headers", {})
-    h["X-DUNE-API-KEY"] = os.environ["DUNE_API_KEY"]
-    for attempt in range(MAX_429_RETRIES + 1):
-        wait = DUNE_GAP - (time.time() - _last_dune[0])
-        if wait > 0:
-            time.sleep(wait)
-        _last_dune[0] = time.time()
-        try:
-            r = requests.request(method, DUNE + path, headers=h, timeout=120, **kw)
-        except requests.RequestException as e:
-            if attempt < 2:
-                log.warning("Dune %s %s error: %s, retrying in 30s (attempt %d)", method, path, e, attempt + 1)
-                time.sleep(30)
-                continue
-            raise RuntimeError(f"Dune {method} {path}: {e}") from e
-        if r.status_code == 429 and attempt < MAX_429_RETRIES:
-            log.warning("429 from Dune on %s %s, backing off 60s (attempt %d)", method, path, attempt + 1)
-            time.sleep(60)
-            continue
-        if r.status_code >= 500 and attempt < 2:
-            log.warning("%s from Dune on %s %s, retrying in 30s (attempt %d)", r.status_code, method, path, attempt + 1)
-            time.sleep(30)
-            continue
-        if r.status_code >= 300:
-            raise RuntimeError(f"Dune {method} {path} -> HTTP {r.status_code}: {r.text[:400]}")
-        return r.json() if r.text else {}
+    return _dune_mod.dune_request(method, path, last_dune=_last_dune, base_url=DUNE, gap=DUNE_GAP,
+                                  max_429_retries=MAX_429_RETRIES, **kw)
 
 
 DUNE_STATE = os.path.join(HERE, "state", "dune_tables.json")  # {table: sha256 of the last upload}; restored with state/
@@ -209,69 +148,23 @@ _dune_state = {"tables": None, "force": False, "dry": False, "dbt": set()}  # ma
 
 
 def load_dune_state():
-    if _dune_state["tables"] is None:
-        try:
-            with open(DUNE_STATE) as f:
-                _dune_state["tables"] = json.load(f)
-        except (OSError, ValueError):
-            _dune_state["tables"] = {}  # missing / unreadable: every table gets the full create -> clear -> insert
-    return _dune_state["tables"]
+    return _dune_mod.load_state(_dune_state, DUNE_STATE)
 
 
 def save_dune_state():
-    write_json_atomic(DUNE_STATE, _dune_state["tables"], indent=1, sort_keys=True)
+    return _dune_mod.save_state(_dune_state, DUNE_STATE)
 
 
 def write_shadow(name, body):
-    """This run's rows for `name`, exactly as sent to Dune, for the dbt shadow comparison. Never raises."""
-    try:
-        os.makedirs(SHADOW_OUT, exist_ok=True)
-        with open(os.path.join(SHADOW_OUT, name + ".ndjson"), "wb") as f:
-            f.write(body)
-    except OSError as e:
-        log.warning("shadow copy of %s not saved: %s", name, e)
+    return _dune_mod.write_shadow(SHADOW_OUT, name, body)
 
 
 def replace_table(name, description, schema, rows, force=False, shadow=True):
-    """create (only if not known to exist) -> clear -> insert. Skipped (0 calls) if the rows and schema are
-    byte-identical to the last successful upload of this table. force=True (or --full) always uploads."""
-    full = f"dune.{NS}.{name}"
-    body = "\n".join(json.dumps(r) for r in rows).encode()
-    if shadow:
-        write_shadow(name, body)
-    if _dune_state["dry"]:
-        log.info("dune %s: --no-dune, %d rows not uploaded", name, len(rows))
-        return full
-    known = load_dune_state()
-    digest = hashlib.sha256(json.dumps([NS, description, schema], sort_keys=True).encode() + b"\0" + body).hexdigest()
-    if known.get(name) == digest and not (force or _dune_state["force"]):
-        log.info("dune %s: unchanged since the last upload (%d rows), skipped", name, len(rows))
-        return full
-
-    def create():
-        res = dune("POST", "/uploads", json={"namespace": NS, "table_name": name, "description": description,
-                                             "is_private": PRIVATE, "schema": schema})
-        log.info("dune table %s: %s", res.get("full_name"), "exists" if res.get("already_existed") else "created")
-
-    if name not in known:
-        create()
-    try:
-        dune("POST", f"/uploads/{NS}/{name}/clear")
-    except RuntimeError as e:
-        if "HTTP 404" not in str(e):
-            raise
-        log.warning("dune %s: not found on clear, creating it", name)  # deleted on Dune since the last upload
-        create()
-        dune("POST", f"/uploads/{NS}/{name}/clear")
-    known.pop(name, None)  # cleared: until the insert succeeds, never skip this table
-    save_dune_state()
-    ins = dune("POST", f"/uploads/{NS}/{name}/insert", data=body, headers={"Content-Type": "application/x-ndjson"})
-    if ins.get("rows_written") is not None and int(ins["rows_written"]) != len(rows):
-        raise RuntimeError(f"{name}: wrote {ins.get('rows_written')} rows, expected {len(rows)}")
-    log.info("dune insert %s: %s", name, ins)
-    known[name] = digest
-    save_dune_state()
-    return full
+    return _dune_mod.replace_table(
+        name, description, schema, rows, ns=NS, private=PRIVATE, state=_dune_state, dune_fn=dune,
+        load_state_fn=load_dune_state, save_state_fn=save_dune_state, write_shadow_fn=write_shadow,
+        force=force, shadow=shadow,
+    )
 
 
 # ---------------- fetchers ----------------

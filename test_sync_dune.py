@@ -1,4 +1,5 @@
 """Offline tests for sync_dune.py (no network, no real sleeps). Run: uv run python -m unittest -v test_sync_dune"""
+import gzip
 import json
 import os
 import shutil
@@ -907,7 +908,7 @@ class RawLanding(_Base):
             s.taostats("/api/subnet/pools/v1", {"netuid": 8})
         [f] = self.files()
         self.assertTrue(f.startswith("001_taostats_api_subnet_pools_v1"))
-        with s.gzip.open(os.path.join(self.d, f), "rt") as fh:
+        with gzip.open(os.path.join(self.d, f), "rt") as fh:
             raw = fh.read()
         env = json.loads(raw)
         self.assertEqual(env["body"], body)
@@ -928,9 +929,9 @@ class RawLanding(_Base):
         s._raw.update(dir=self.d, n=0)
         s.raw_save("vanta", "https://x/verify/payouts.csv", None, "a,b\r\n1,2\r\n")
         self.assertEqual(self.files(), ["001_vanta_verify_payouts_csv.csv.gz", "001_vanta_verify_payouts_csv.json.gz"])
-        with s.gzip.open(os.path.join(self.d, "001_vanta_verify_payouts_csv.csv.gz"), "rt", newline="") as fh:
+        with gzip.open(os.path.join(self.d, "001_vanta_verify_payouts_csv.csv.gz"), "rt", newline="") as fh:
             self.assertEqual(fh.read(), "a,b\r\n1,2\r\n")  # byte-for-byte
-        with s.gzip.open(os.path.join(self.d, "001_vanta_verify_payouts_csv.json.gz"), "rt") as fh:
+        with gzip.open(os.path.join(self.d, "001_vanta_verify_payouts_csv.json.gz"), "rt") as fh:
             env = json.load(fh)
         self.assertEqual(env["body_file"], "001_vanta_verify_payouts_csv.csv.gz")
         self.assertIsNone(env["body"])
@@ -941,7 +942,7 @@ class RawLanding(_Base):
         with mock.patch.object(s.requests, "get", return_value=r):
             s.verify_get("https://x/verify.json")
         [f] = self.files()
-        with s.gzip.open(os.path.join(self.d, f), "rt") as fh:
+        with gzip.open(os.path.join(self.d, f), "rt") as fh:
             self.assertEqual(json.load(fh)["body"], {"ok": True})
 
     def test_derived_network_row_saved(self):
@@ -973,7 +974,7 @@ class RunName(_Base):
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
         s._raw.update(dir=d, n=0, run="20261124T000000Z_gh1-1")
         s.raw_save("taostats", "https://x/v1/price", {}, {"data": []})
-        with s.gzip.open(os.path.join(d, os.listdir(d)[0]), "rt") as fh:
+        with gzip.open(os.path.join(d, os.listdir(d)[0]), "rt") as fh:
             self.assertEqual(json.load(fh)["run"], "20261124T000000Z_gh1-1")
 
 
