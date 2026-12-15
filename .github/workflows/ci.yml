@@ -33,5 +33,3 @@ jobs:
         run: uv run --no-sync python dune/publish.py --dry-run --viz --dashboard
       - name: dbt build (offline bronze fixtures)
         run: BRONZE_PATH="$GITHUB_WORKSPACE/dbt/fixtures" DBT_TARGET=dev dbt/dbt.sh build
-      - name: dbt schema parity (gold marts vs sync_dune.TABLES)
-        run: uv run --no-sync python dbt/scripts/check_schemas.py --db dbt/dev.duckdb

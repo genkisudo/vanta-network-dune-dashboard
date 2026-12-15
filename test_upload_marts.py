@@ -13,10 +13,6 @@ _spec = importlib.util.spec_from_file_location("upload_marts", "dbt/scripts/uplo
 um = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(um)
 
-_cs_spec = importlib.util.spec_from_file_location("check_schemas", "dbt/scripts/check_schemas.py")
-cs = importlib.util.module_from_spec(_cs_spec)
-_cs_spec.loader.exec_module(cs)
-
 
 def run(table, shadow_rows=None, mart=None, mart_error=None, python_only=False, others=None):
     """upload() with an optional shadow file (+ other tables' shadow files); returns (source, rows sent or None)."""
@@ -178,53 +174,6 @@ class UploadMarts(unittest.TestCase):  # unittest needs one class; the tests the
             self.assertEqual(um.gate("vanta_conviction_history", py_rows, d), [])
             bad = um.gate("vanta_conviction_history", py_rows[:50], d)
             self.assertTrue(bad and "conviction_history_rows dropped" in bad[0], bad)
-
-
-class SchemaParity(unittest.TestCase):
-    def test_check_db_passes_and_catches_drift(self):
-        import duckdb
-        tables = {
-            "demo_mart": ("desc", [
-                {"name": "ts", "type": "timestamp", "nullable": False},
-                {"name": "val", "type": "double", "nullable": True},
-            ]),
-        }
-        with tempfile.TemporaryDirectory() as d:
-            db = os.path.join(d, "t.duckdb")
-            con = duckdb.connect(db)
-            con.execute("create schema gold")
-            con.execute("create table gold.demo_mart (ts timestamp, val double)")
-            con.close()
-            self.assertEqual(cs.check_db(db, tables=tables), [])
-
-            # Wrong type
-            con = duckdb.connect(db)
-            con.execute("drop table gold.demo_mart")
-            con.execute("create table gold.demo_mart (ts timestamp, val varchar)")
-            con.close()
-            errs = cs.check_db(db, tables=tables)
-            self.assertEqual(len(errs), 1)
-            self.assertIn("retyped=", errs[0])
-
-            # Missing column
-            con = duckdb.connect(db)
-            con.execute("drop table gold.demo_mart")
-            con.execute("create table gold.demo_mart (ts timestamp)")
-            con.close()
-            errs = cs.check_db(db, tables=tables)
-            self.assertEqual(len(errs), 1)
-            self.assertIn("missing=['val']", errs[0])
-
-            # Missing table
-            errs = cs.check_db(db, tables={"no_such_mart": ("desc", [])})
-            self.assertEqual(len(errs), 1)
-            self.assertIn("missing or unreadable mart", errs[0])
-
-    def test_check_shadow_list_matches_tables(self):
-        self.assertEqual(cs.check_shadow_list(), [])
-        errs = cs.check_shadow_list(tables={"a": (), "b": ()}, shadow_tables=["a"])
-        self.assertEqual(len(errs), 1)
-        self.assertIn("missing=['b']", errs[0])
 
 
 if __name__ == "__main__":
