@@ -87,7 +87,7 @@ A **dbt Core + DuckDB** project in [`dbt/`](dbt/README.md) builds on these files
 every daily run builds the gold marts from that run's `raw_out/`, compares them row by row against the Python output
 (`dbt/scripts/shadow_compare.py`), and uploads any tables listed in the `DBT_TABLES` repo variable via
 `dbt/scripts/upload_marts.py` (with per-mart sanity gating and automatic fallback to Python rows on any failure).
-PR CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `dbt build` offline against `dbt/fixtures/`.
+PR CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `dbt build` offline against `dbt/fixtures/` and verifies gold mart schemas match `sync_dune.TABLES` (`dbt/scripts/check_schemas.py`).
 Plan, rules and cutover status: [docs/dbt-duckdb-plan.md](docs/dbt-duckdb-plan.md).
 
 ## Quick start
@@ -110,11 +110,12 @@ dbt/scripts/pull_bronze.sh && dbt/dbt.sh build
 
 | Path | Purpose |
 |---|---|
-| `sync_dune.py` | Sync script (fetch, transform, upload) |
+| `sync_dune.py` | Sync entrypoint (orchestration, fetchers, history, CLI) |
+| `vanta_sync/` | Extracted sync modules: `schemas.py` (Dune schemas), `sanity.py` (sanity gates), `dune.py` (Dune client & state), `taostats.py` (Taostats client, units, raw landing) |
 | `dune/` | Saved dashboard SQL, `publish.py`, and `ids.json` (Dune IDs; keep it, or reruns create duplicates) |
 | `test_*.py` | Offline unit tests |
 | `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, `VALIDATOR_API_KEY`) |
-| `dbt/` | dbt Core + DuckDB medallion models over the raw files (local only for now); see `dbt/README.md` |
+| `dbt/` | dbt Core + DuckDB medallion models (17/17 gold marts), shadow comparison, schema parity check (`check_schemas.py`), and `upload_marts.py`; see `dbt/README.md` |
 | `docs/dbt-duckdb-plan.md` | Plan and rules for the dbt move: layers, dev/prod, idempotency, status per step |
 | `docs/metrics.md` | **Metric definitions** (single source of truth for every dashboard number) |
 | `docs/validator_api.md` | Validator API notes: endpoints, errors, sizes, freshness |
