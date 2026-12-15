@@ -72,6 +72,7 @@ HEADLINES = {
     "vanta_reserve_snapshot": _one(("reserve_alpha", "alpha_balance"), ("tao_usd",) * 2),
     "treasury_reserve": _one(("treasury_tao", "total_tao")),
     "vanta_conviction_snapshot": _one(("conviction_alpha", "alpha_locked")),
+    "vanta_conviction_history": lambda r: {"conviction_history_rows": len(r)},
     "taostats_sn8_snapshot": _one(("alpha_price_tao",) * 2),
 }
 
@@ -92,6 +93,8 @@ def gate(table, mart_rows, shadow_dir):
         cur.update(payout_rows=0, verifiable_rewards=None, paid_to_date_usd=None)
     bad = s.sanity_check(cur, py)
     if msg := s.conviction_move(cur, py):  # not in MOVES: a wild lock refuses the mart, it does not abort the sync
+        bad.append(msg)
+    if msg := s.conviction_history_check(cur, py):  # not in APPEND_ROWS: a truncated history refuses the mart
         bad.append(msg)
     return bad
 

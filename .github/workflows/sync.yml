@@ -82,7 +82,7 @@ jobs:
         run: uv run --no-sync python sync_dune.py
       - name: dbt shadow comparison (warn only; local files, no Dune or API calls)
         # Builds the gold marts from this run's raw files and compares them row by row with what the sync sent
-        # (shadow_out/). Exit criterion for the switch-over: 7 consecutive daily runs with 14/14 matches.
+        # (shadow_out/). Exit criterion for the switch-over: consecutive daily runs with 17/17 matches.
         if: always() && hashFiles('shadow_out/*.ndjson') != ''
         continue-on-error: true
         run: |
@@ -118,7 +118,7 @@ jobs:
           path: state/
           key: sn8-burns-${{ github.run_id }}-${{ github.run_attempt }}   # caches are immutable: a new one every run
       - name: Google Cloud login (keyless)
-        if: always() && github.ref == 'refs/heads/main' && (hashFiles('history_out/*.json') != '' || hashFiles('raw_out/**') != '' || hashFiles('state/sn8_burns.json') != '')
+        if: always() && github.ref == 'refs/heads/main' && (hashFiles('history_out/*.json') != '' || hashFiles('raw_out/**') != '' || hashFiles('state/sn8_burns.json') != '' || hashFiles('state/sn8_payout_txs.json') != '')
         uses: google-github-actions/auth@v3
         with:
           workload_identity_provider: ${{ vars.GCP_WIF_PROVIDER }}
@@ -146,6 +146,13 @@ jobs:
         run: |
           r=$(date -u +%Y%m%dT%H%M%SZ)_$RAW_RUN_ID; gzip -c state/sn8_burns.json > "sn8_burns_$r.json.gz"
           gcloud storage cp --no-clobber "sn8_burns_$r.json.gz" "gs://${{ vars.GCS_BUCKET }}/vanta/seed/${r:0:4}/${r:4:2}/${r:6:2}/"
+      - name: Copy SN8 payout tx cache to Cloud Storage (seed for the dbt SN8 verification model)
+        # fetch_sn8_txs() only fetches uncached tx hashes (0-5/run), so dbt needs the full cache as a seed
+        if: always() && github.ref == 'refs/heads/main' && hashFiles('state/sn8_payout_txs.json') != ''
+        continue-on-error: true
+        run: |
+          r=$(date -u +%Y%m%dT%H%M%SZ)_$RAW_RUN_ID; gzip -c state/sn8_payout_txs.json > "sn8_payout_txs_$r.json.gz"
+          gcloud storage cp --no-clobber "sn8_payout_txs_$r.json.gz" "gs://${{ vars.GCS_BUCKET }}/vanta/seed/${r:0:4}/${r:4:2}/${r:6:2}/"
       - name: Upload log
         if: always()
         uses: actions/upload-artifact@v6

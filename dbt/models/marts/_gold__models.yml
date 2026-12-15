@@ -287,3 +287,29 @@ models:
       - {name: since, data_type: timestamp}
       - {name: as_of, data_type: timestamp}
       - {name: synced_at, data_type: timestamp}
+
+  - name: vanta_sn8_payout_verification
+    description: Per-row on-chain verification of SN8 (Bittensor) ledger payouts (mirrors sn8_verification).
+    config: {contract: {enforced: true}}
+    columns:
+      - {name: ts, data_type: timestamp, data_tests: [not_null]}
+      - {name: amount_usd, data_type: double, data_tests: [not_null]}
+      - {name: subaccount_id, data_type: varchar}
+      - {name: tx_hash, data_type: varchar, data_tests: [not_null]}
+      - {name: tx_ts, data_type: timestamp}
+      - {name: block_number, data_type: bigint}
+      - {name: extrinsic_id, data_type: varchar}
+      - {name: signer, data_type: varchar}
+      - {name: recipient, data_type: varchar}
+      - {name: alpha, data_type: double}
+      - {name: reserve_funded_alpha, data_type: double}
+      - {name: funding_extrinsic_id, data_type: varchar}
+      - {name: funding_ts, data_type: timestamp}
+      - name: status
+        data_type: varchar
+        data_tests:
+          - not_null
+          - accepted_values:
+              arguments:
+                values: [verified, funded_elsewhere, signed_by_reserve, to_vanta_wallet, tx_not_found]
+

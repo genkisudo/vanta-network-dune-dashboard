@@ -170,12 +170,15 @@ class VantaPayouts(_Base):
         root = os.path.dirname(os.path.abspath(s.__file__))
         for rel in ("dune/kpis.sql", "dune/payouts_weekly.sql", "dune/top_payouts.sql",
                     "dune/last_payouts.sql", "dune/verify_payouts.sql"):
-            text = open(os.path.join(root, rel), encoding="utf-8").read()
+            with open(os.path.join(root, rel), encoding="utf-8") as fh:
+                text = fh.read()
             self.assertIn("EXCLUDED_PAYOUT_SUBACCOUNTS", text, rel)
             for sid in s.EXCLUDED_PAYOUT_SUBACCOUNTS:
                 self.assertIn(f"NOT IN ('{sid}')", text, rel)
-        yml = open(os.path.join(root, "dbt/dbt_project.yml"), encoding="utf-8").read()
-        mart = open(os.path.join(root, "dbt/models/marts/vanta_payouts.sql"), encoding="utf-8").read()
+        with open(os.path.join(root, "dbt/dbt_project.yml"), encoding="utf-8") as fh:
+            yml = fh.read()
+        with open(os.path.join(root, "dbt/models/marts/vanta_payouts.sql"), encoding="utf-8") as fh:
+            mart = fh.read()
         self.assertIn("EXCLUDED_PAYOUT_SUBACCOUNTS", mart)
         self.assertIn("excluded_payout_subaccounts", mart)
         for sid in s.EXCLUDED_PAYOUT_SUBACCOUNTS:
@@ -1017,6 +1020,15 @@ class Sanity(_Base):
         self.assertIn("conviction_alpha moved", s.conviction_move(moved, self.GOOD))
         self.assertIsNone(s.conviction_move(self.cur(), self.GOOD))
         self.assertIsNone(s.conviction_move(self.cur(conviction_alpha=None), self.GOOD))
+
+    def test_conviction_history_check_is_separate_from_the_abort(self):
+        last = {**self.GOOD, "conviction_history_rows": 146}
+        dropped = self.cur(conviction_history_rows=100)
+        self.assertEqual(s.sanity_check(dropped, last), [])  # does not abort the sync
+        self.assertIn("conviction_history_rows dropped", s.conviction_history_check(dropped, last))
+        self.assertIsNone(s.conviction_history_check(self.cur(conviction_history_rows=146), last))
+        self.assertIsNone(s.conviction_history_check(self.cur(conviction_history_rows=None), last))
+        self.assertIsNone(s.conviction_history_check(dropped, None))
 
     def test_cross_source_checks_run_without_baseline(self):
         self.assertEqual(s.sanity_check(self.cur(), None), [])

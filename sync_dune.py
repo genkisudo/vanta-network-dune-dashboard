@@ -211,7 +211,7 @@ def paged(path, params, max_pages=100):
 
 
 # ---------------- Dune ----------------
-DUNE_GAP = 2.0          # seconds between Dune upload calls (free plan 429s on bursts)
+DUNE_GAP = 3.0          # seconds between Dune upload calls (free plan 429s on bursts)
 _last_dune = [0.0]
 
 
@@ -895,87 +895,10 @@ def rebuild_history(folder):
 # The emptiness check only catches empty/zero data. These catch plausible-looking but wrong data. The baseline is the
 # last fully successful run's headline numbers, kept in state/ (restored with the burns cache in CI).
 BASELINE = os.path.join(HERE, "state", "last_good.json")
-SANITY_TOL_USD = 1.0         # rounding slack for USD totals that must never go down
-SANITY_MAX_ROW_DROP = 0.01   # append-only feeds may lose at most 1% of rows (re-indexing), never more
-SANITY_MAX_MOVE = 0.60       # balances and prices: abort on a day-on-day move larger than ±60%
-SANITY_LEDGER_TOL = 0.05     # on-chain CSV rows vs verify.json verifiable_rewards (equal on 2026-11-28: 353 / 353)
-GROW_COUNTS = ("payout_rows", "traders_paid")                 # ledgers: never go down
-GROW_USD = ("onchain_paid_usd", "paid_to_date_usd")
-APPEND_ROWS = ("burns_rows", "outflows_rows", "buyback_rows", "pool_history_rows")
-MOVES = ("reserve_alpha", "treasury_tao", "alpha_price_tao", "tao_usd")  # conviction_alpha is checked on its own
-
-
-def baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction,
-                 excluded_payout_rows=0):
-    """Headline counts and totals of this run (no rows). None = not available this run (not checked, not saved)."""
-    t, r, e = totals[0], reserve[0], (eval_sales[2][0] if eval_sales else {})
-    return {
-        "payout_rows": len(payouts), "excluded_payout_rows": excluded_payout_rows,
-        "onchain_paid_usd": sum(p.get("amount_usd") or 0 for p in payouts),
-        "paid_to_date_usd": t.get("paid_to_date_usd"), "traders_paid": t.get("traders_paid"),
-        "verifiable_rewards": t.get("verifiable_rewards"),
-        "burns_rows": len(burns), "outflows_rows": len(outflows), "buyback_rows": len(buyback), "pool_history_rows": len(hist),
-        "reserve_alpha": r.get("alpha_balance"), "treasury_tao": treasury[0].get("total_tao"),
-        "alpha_price_tao": snap[0].get("alpha_price_tao") if snap else None, "tao_usd": r.get("tao_usd"),
-        "conviction_alpha": conviction[0].get("alpha_locked") if conviction else None,
-        "eval_net_usd": e.get("net_usd"), "eval_sales": e.get("sales"),
-    }
-
-
-def sanity_check(cur, last):
-    """Reasons to refuse this run (empty = fine). Cross-source checks always run; day-on-day ones need a baseline."""
-    bad = []
-    v, n = cur.get("verifiable_rewards"), cur["payout_rows"]
-    # verifiable_rewards counts every on-chain ledger row, including EXCLUDED_PAYOUT_SUBACCOUNTS.
-    excluded = cur.get("excluded_payout_rows") or 0
-    if v and abs(n + excluded - v) > SANITY_LEDGER_TOL * v:
-        bad.append(f"payouts.csv has {n} on-chain trader payouts ({excluded} excluded subaccount rows) "
-                   f"but verify.json says {v} verifiable payouts")
-    if cur.get("paid_to_date_usd") and cur["onchain_paid_usd"] > cur["paid_to_date_usd"] + SANITY_TOL_USD:
-        bad.append(f"on-chain payouts ${cur['onchain_paid_usd']:,.0f} exceed the all-rails total ${cur['paid_to_date_usd']:,.0f}")
-    if not last:
-        return bad
-    both = [k for k in (*GROW_COUNTS, *GROW_USD, *APPEND_ROWS, *MOVES) if cur.get(k) is not None and last.get(k) is not None]
-    for k in both:
-        c, p = cur[k], last[k]
-        if (k in GROW_COUNTS and c < p) or (k in GROW_USD and c < p - SANITY_TOL_USD):
-            bad.append(f"{k} went down: {p:,} -> {c:,} (a ledger only grows)")
-        elif k in APPEND_ROWS and c < p * (1 - SANITY_MAX_ROW_DROP):
-            bad.append(f"{k} dropped more than {SANITY_MAX_ROW_DROP:.0%}: {p:,} -> {c:,}")
-        elif k in MOVES and p and abs(c / p - 1) > SANITY_MAX_MOVE:
-            bad.append(f"{k} moved {c / p - 1:+.0%} since the last good run ({p:,.6g} -> {c:,.6g})")
-    return bad
-
-
-def conviction_move(cur, last):
-    """Reason to refuse this run's conviction lock, or None. Same ±60% rule as the other balances.
-
-    A hit skips only vanta_conviction_snapshot. It does not abort the sync. The mart gate uses the same rule
-    against this run's Python rows, so a wild mart still falls back to those rows.
-    """
-    if not last:
-        return None
-    c, p = cur.get("conviction_alpha"), last.get("conviction_alpha")
-    if c is None or p is None or not p:
-        return None
-    if abs(c / p - 1) > SANITY_MAX_MOVE:
-        return f"conviction_alpha moved {c / p - 1:+.0%} since the last good run ({p:,.6g} -> {c:,.6g})"
-    return None
-
-
-def eval_sales_check(eval_sales, last):
-    """Reasons to skip only the eval-sales tables (optional, self-reported): daily rows must add up to the total,
-    and the lifetime total and sale count must not go down."""
-    daily, _, totals = eval_sales
-    t, bad = totals[0], []
-    s = sum(r.get("usd") or 0 for r in daily)
-    if abs(s - (t.get("net_usd") or 0)) > SANITY_TOL_USD:
-        bad.append(f"daily eval sales sum to ${s:,.2f}, not the total ${t.get('net_usd') or 0:,.2f}")
-    for k, c, tol in (("eval_net_usd", t.get("net_usd"), SANITY_TOL_USD), ("eval_sales", t.get("sales"), 0)):
-        p = (last or {}).get(k)
-        if c is not None and p is not None and c < p - tol:
-            bad.append(f"{k} went down: {p:,} -> {c:,}")
-    return bad
+from vanta_sync.sanity import (  # noqa: E402, F401
+    APPEND_ROWS, GROW_COUNTS, GROW_USD, MOVES, SANITY_LEDGER_TOL, SANITY_MAX_MOVE, SANITY_MAX_ROW_DROP,
+    SANITY_TOL_USD, baseline_row, conviction_history_check, conviction_move, eval_sales_check, sanity_check,
+)
 
 
 def load_baseline():
@@ -1000,91 +923,18 @@ def save_baseline(last, cur):
     os.replace(tmp, BASELINE)
 
 
-T, D, V, I, B = "timestamp", "double", "varchar", "bigint", "integer"
+from vanta_sync.schemas import (  # noqa: E402, F401
+    B, BURN_SCHEMA, BUYBACK_SCHEMA, CONVICTION_HISTORY_SCHEMA, CONVICTION_SCHEMA, D, EVAL_DAILY_SCHEMA,
+    EVAL_SIZE_SCHEMA, EVAL_TOTALS_SCHEMA, HISTORY_DESC, HISTORY_SCHEMA, HL_VAULT_SCHEMA, I, NETWORK_SCHEMA,
+    PAYOUT_SCHEMA, POOL_SCHEMA, RESERVE_SCHEMA, SN8_VERIFY_SCHEMA, SNAP_SCHEMA, T, TOTALS_SCHEMA, TREASURY_SCHEMA,
+    V, VPAYOUT_SCHEMA, build_tables, col,
+)
 
-
-def col(n, t, nullable=True):
-    return {"name": n, "type": t, "nullable": nullable}
-
-
-POOL_SCHEMA = [col("ts", T, False), col("block_number", I, False)] + [col(c, D) for c in (
-    "alpha_price_tao", "market_cap_tao", "liquidity_tao", "tao_in_pool", "alpha_in_pool", "alpha_staked",
-    "total_alpha", "root_prop")]
-SNAP_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("netuid", B), col("name", V)] + [col(c, D) for c in (
-    "alpha_price_tao", "market_cap_tao", "liquidity_tao", "tao_in_pool", "alpha_in_pool", "alpha_staked", "total_alpha",
-    "root_prop", "tao_volume_24h", "tao_buy_volume_24h", "tao_sell_volume_24h", "alpha_volume_24h")] + [
-    col(c, I) for c in ("buys_24h", "sells_24h", "buyers_24h", "sellers_24h")] + [col(c, D) for c in (
-    "high_24h_tao", "low_24h_tao", "price_chg_1h_pct", "price_chg_1d_pct", "price_chg_1w_pct", "price_chg_1m_pct")] + [
-    col("synced_at", T)]
-BURN_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("hotkey", V, False),
-               col("coldkey", V, False), col("alpha_burned", D, False), col("tao_value", D)]
-PAYOUT_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("recipient", V, False),
-                 col("hotkey", V), col("alpha", D, False), col("tao_value", D), col("usd_value", D), col("alpha_price_tao", D)]
-VPAYOUT_SCHEMA = [col("ts", T, False), col("amount_usd", D, False), col("network", V), col("asset", V),
-                  col("tx_hash", V, False), col("explorer_url", V), col("subaccount_id", V), col("subaccount_url", V)]
-TOTALS_SCHEMA = [col("paid_to_date_usd", D, False), col("rewards", I), col("verifiable_rewards", I), col("crypto_rewards", I),
-                 col("bank_rewards", I), col("traders_paid", I), col("paying_since", T), col("generated_at", T),
-                 col("synced_at", T, False)]
-HISTORY_SCHEMA = [col("synced_at", T, False)] + [col(c, D) for c in (
-    "alpha_price_tao", "market_cap_tao", "tao_usd", "reserve_alpha", "reserve_sn8_usd", "treasury_tao", "treasury_usd")] + [
-    col("onchain_payouts", I), col("onchain_paid_usd", D), col("paid_all_rails_usd", D), col("payouts_all_rails", I),
-    col("total_traders", I), col("volume_30d_usd", D), col("funded_traders", I),
-    col("conviction_alpha", D), col("locked_usd", D)]
-HISTORY_DESC = ("Vanta daily history, append-only: one row per daily sync (SN8 price, reserve, treasury, conviction lock, "
-                "payouts, traders, funded traders, volume). conviction_alpha and locked_usd are NULL when the lock was skipped "
-                "and on rows from before 2026-12-07. Several rows on one day are possible: read the latest per day. "
-                "Rebuild: sync_dune.py --rebuild-history DIR.")
-NETWORK_SCHEMA = [col("total_traders", I, False), col("funded_traders", I, False), col("volume_30d_usd", D, False), col("volume_window_start", T),
-                  col("volume_window_end", T), col("data_lag_hours", D), col("synced_at", T, False)]
-BUYBACK_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("extrinsic_id", V), col("direction", V, False),
-                  col("counterparty", V), col("hotkey", V), col("alpha", D, False), col("tao_value", D), col("usd_value", D),
-                  col("alpha_price_tao", D)]
-RESERVE_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("wallet", V)] + [col(c, D) for c in (
-    "alpha_balance", "alpha_value_tao", "alpha_price_tao", "free_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
-TREASURY_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("wallet", V)] + [col(c, D) for c in (
-    "free_tao", "sn8_alpha_tao", "other_alpha_tao", "total_tao", "tao_usd", "total_usd")] + [col("synced_at", T)]
-CONVICTION_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("coldkey", V, False), col("hotkey", V),
-                     col("alpha_locked", D, False), col("tao_locked", D), col("conviction", D),
-                     col("perpetual", B), col("is_owner_hotkey", B), col("is_owner_coldkey", B),
-                     col("tao_usd", D), col("locked_usd", D), col("synced_at", T)]
-CONVICTION_HISTORY_SCHEMA = [col("ts", T, False), col("block_number", I, False), col("coldkey", V, False), col("hotkey", V),
-                             col("alpha_locked", D, False), col("tao_locked", D), col("conviction", D),
-                             col("perpetual", B), col("is_owner_hotkey", B), col("is_owner_coldkey", B)]
-HL_VAULT_SCHEMA = [col("vault_address", V, False), col("name", V), col("leader", V)] + [col(c, D) for c in (
-    "account_value_usd", "pnl_all_time_usd", "pnl_30d_usd", "pnl_7d_usd", "pnl_24h_usd", "volume_all_time_usd",
-    "leader_commission", "leader_fraction", "apr")] + [col("is_closed", B), col("as_of", T), col("synced_at", T)]
-
-EVAL_DAILY_SCHEMA = [col("day", T, False), col("usd", D, False), col("card_usd", D), col("crypto_usd", D), col("sales", I)]
-EVAL_SIZE_SCHEMA = [col("size_usd", D), col("sales", I), col("usd", D)]
-EVAL_TOTALS_SCHEMA = [col("net_usd", D, False), col("card_net_usd", D), col("crypto_usd", D), col("sales", I),
-                      col("last_30d_usd", D), col("since", T), col("as_of", T), col("synced_at", T, False)]
-
-
-SN8_VERIFY_SCHEMA = [col("ts", T, False), col("amount_usd", D, False), col("subaccount_id", V), col("tx_hash", V, False),
-                     col("tx_ts", T), col("block_number", I), col("extrinsic_id", V), col("signer", V), col("recipient", V),
-                     col("alpha", D), col("reserve_funded_alpha", D), col("funding_extrinsic_id", V), col("funding_ts", T),
-                     col("status", V, False)]
-_EVAL_SRC = f"Self-reported by Vanta, from {TRANSPARENCY_URL}"
 # Every fully-replaced Dune table: name -> (description, schema). Shared with dbt/scripts/upload_marts.py.
-TABLES = {
-    "taostats_sn8_snapshot": ("SN8 Vanta latest pool + 24h market (Taostats). TAO units.", SNAP_SCHEMA),
-    "taostats_sn8_pool_history": ("SN8 Vanta daily alpha pool snapshots (Taostats). TAO/alpha units.", POOL_SCHEMA),
-    "taostats_sn8_alpha_burns": ("SN8 Vanta burn_alpha calls (Taostats /v1/subnets/burns). alpha units.", BURN_SCHEMA),
-    "vanta_payouts": (f"Vanta Trading on-chain trader payouts in USD (USDC on Base + SN8 on Bittensor) from {PAYOUTS_CSV_URL}, rows on or after {PAYOUTS_SINCE} (first on-chain row 2026-06-30). Subaccounts in EXCLUDED_PAYOUT_SUBACCOUNTS are omitted.", VPAYOUT_SCHEMA),
-    "vanta_payout_totals": (f"Vanta Trading official lifetime payout totals, all rails: on-chain crypto + bank (Stripe, not chain-verifiable), from {VERIFY_URL}.", TOTALS_SCHEMA),
-    "vanta_reserve_outflows": (f"SN8 alpha transfers out of Vanta Trading reserve {RESERVE} since {PAYOUTS_SINCE}, internal wallets excluded (Taostats stake-events). Treasury movements, not trader payouts.", PAYOUT_SCHEMA),
-    "vanta_buyback_events": (f"SN8 stake events of the Vanta buyback wallet {BUYBACK} (Taostats stake-events): buys, transfers in/out. usd_value at settlement.", BUYBACK_SCHEMA),
-    "vanta_reserve_snapshot": ("Current Vanta Trading reserve balance: SN8 alpha, free TAO, USD (Taostats).", RESERVE_SCHEMA),
-    "treasury_reserve": (f"Total balance of Vanta wallet {TREASURY} in TAO and USD (Taostats): free TAO + alpha on all subnets.", TREASURY_SCHEMA),
-    "vanta_conviction_snapshot": (f"SN8 conviction lock of the subnet owner wallet {TREASURY} (Taostats /v1/subnets/conviction): alpha that cannot be unstaked, its TAO and USD value, and the conviction score. The lock is already inside the treasury balance. One lock per coldkey; this row is Vanta's.", CONVICTION_SCHEMA),
-    "vanta_conviction_history": (f"Daily SN8 conviction lock history of the subnet owner wallet {TREASURY} (Taostats /v1/subnets/conviction/history): alpha locked, TAO value, conviction score and perpetual flag over time.", CONVICTION_HISTORY_SCHEMA),
-    "vanta_network_snapshot": ("Vanta network totals from the validator API: total trader accounts (entity subaccounts incl. eliminated), funded traders (ever funded, incl. eliminated) and 30-day trading volume in USD (tier-0 data, 24h lag).", NETWORK_SCHEMA),
-    "hl_vault_snapshot": (f"Vanta Net Exposure Vault {HL_VAULT} on Hyperliquid (vaultDetails): account value, PnL (all time/30d/7d/24h, USD), leader commission (share of depositor profits). Depositor count is not stored.", HL_VAULT_SCHEMA),
-    "vanta_sn8_payout_verification": (f"Vanta SN8 (Bittensor) ledger payouts checked on-chain (Taostats): each ledger tx (2nd hop: per-trader coldkey -> trader) matched to the transfer from the miner wallet {RESERVE} that funded it (1st hop). status: verified, funded_elsewhere, signed_by_reserve, to_vanta_wallet, tx_not_found. See docs/sn8_payouts_trace.md.", SN8_VERIFY_SCHEMA),
-    "vanta_eval_sales_daily": (f"Vanta evaluation sales per day (USD, card + crypto, count). {_EVAL_SRC}.", EVAL_DAILY_SCHEMA),
-    "vanta_eval_sales_by_size": (f"Vanta evaluation sales by account size, lifetime (size_usd NULL = no size given by Vanta). {_EVAL_SRC}.", EVAL_SIZE_SCHEMA),
-    "vanta_eval_sales_totals": (f"Vanta evaluation sales lifetime totals (net USD). {_EVAL_SRC}.", EVAL_TOTALS_SCHEMA),
-}
+TABLES = build_tables(
+    payouts_csv_url=PAYOUTS_CSV_URL, payouts_since=PAYOUTS_SINCE, verify_url=VERIFY_URL, reserve=RESERVE,
+    buyback=BUYBACK, treasury=TREASURY, hl_vault=HL_VAULT, transparency_url=TRANSPARENCY_URL,
+)
 
 
 def dbt_tables():
@@ -1200,7 +1050,7 @@ def main():
         override = os.environ.get("SANITY_OVERRIDE") == "1"  # deliberate manual run after a real, large change
         last = load_baseline()
         cur = baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction,
-                           excluded_payout_rows=excluded_payout_rows)
+                           excluded_payout_rows=excluded_payout_rows, conviction_history=conviction_history)
         if eval_sales and (bad := eval_sales_check(eval_sales, last)):
             log.warning("sanity: %s", "; ".join(bad))
             if not override:
@@ -1212,6 +1062,12 @@ def main():
                 write_step_summary(msg + ". Set SANITY_OVERRIDE=1 for one manual run if the change is real.",
                                    heading="Conviction table skipped (sanity check)", table="vanta_conviction_snapshot")
                 conviction, cur["conviction_alpha"] = [], None  # baseline keeps the last good lock
+        if msg := conviction_history_check(cur, last):
+            log.warning("sanity: %s", msg)
+            if not override:
+                write_step_summary(msg + ". Set SANITY_OVERRIDE=1 for one manual run if the change is real.",
+                                   heading="Conviction history table skipped (sanity check)", table="vanta_conviction_history")
+                conviction_history, cur["conviction_history_rows"] = [], None  # baseline keeps the last good row count
         if bad := sanity_check(cur, last):
             msg = "; ".join(bad)
             if not override:

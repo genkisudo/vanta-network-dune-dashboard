@@ -38,6 +38,12 @@ sources:
       - name: taostats_price
         description: /v1/price?asset=tao (TAO/USD).
         meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_price.json.gz', filename=true)"}
+      - name: taostats_conviction
+        description: /v1/subnets/conviction (current SN8 conviction locks).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_subnets_conviction.json.gz', filename=true)"}
+      - name: taostats_conviction_history
+        description: /v1/subnets/conviction/history (daily SN8 conviction lock history of the owner wallet).
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_taostats_v1_subnets_conviction_history.json.gz', filename=true)"}
       - name: vanta_verify_json
         description: verify.json, stored parsed (lifetime totals over all rails).
         meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/raw/*/*/*/*/*_vanta_verify_json.json.gz', filename=true)"}
@@ -58,6 +64,10 @@ sources:
         freshness: null  # no envelope / fetched_at
         description: Full burns cache (dict keyed by burn_key), one gzipped copy per run.
         meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/seed/*/*/*/sn8_burns_*.json.gz', filename=true)"}
+      - name: sn8_payout_txs_seed
+        freshness: null  # no envelope / fetched_at
+        description: Full SN8 payout extrinsics cache (dict keyed by tx_hash), one gzipped copy per run.
+        meta: {external_location: "read_json_objects('{{ env_var('BRONZE_PATH', 'data/bronze') }}/seed/*/*/*/sn8_payout_txs_*.json.gz', filename=true)"}
       - name: daily_history
         loaded_at_field: "cast(json ->> 'synced_at' as timestamp)"
         description: One vanta_daily_history row per run (newest per day wins).
