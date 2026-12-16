@@ -6,7 +6,7 @@ on:
   # 06:45 (was 06:17) gives a buffer after Vanta's ~06:00 /api/transparency refresh, so eval sales are not a day stale.
   # GitHub's own cron below is only a backup: it has started 9-12 h late (15:33-18:12 UTC, 2026-11-23..28).
   schedule:
-    - cron: "45 6 * * *"  # backup; skipped by the guard job if a run already succeeded today
+    - cron: "45 6 * * *"  # backup; skipped by the guard job if a run succeeded in the last 22 hours
   workflow_dispatch:
     inputs:
       sanity_override:
@@ -37,11 +37,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "${{ github.event_name }}" != "schedule" ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          since=$(date -u -d '22 hours ago' +%Y-%m-%dT%H:%M:%SZ)
           n=$(gh run list -R "${{ github.repository }}" --workflow sync.yml --branch main --status success \
-                --created ">=$(date -u +%F)" --json databaseId --jq 'length')
+                --created ">=$since" --json databaseId --jq 'length')
           if [ "$n" -gt 0 ]; then
             echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Backup cron skipped: $n successful run(s) already today (UTC)." >> "$GITHUB_STEP_SUMMARY"
+            echo "Backup cron skipped: $n successful run(s) since $since (last 22h)." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "run=true" >> "$GITHUB_OUTPUT"
           fi
