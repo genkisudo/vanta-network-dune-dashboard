@@ -269,9 +269,9 @@ models:
     description: Self-reported lifetime evaluation sales by account size (mirrors fetch_eval_sales).
     config: {contract: {enforced: true}}
     columns:
-      - {name: size_usd, data_type: double}
-      - {name: sales, data_type: bigint}
-      - {name: usd, data_type: double}
+      - {name: size_usd, data_type: double, data_tests: [unique]}
+      - {name: sales, data_type: bigint, data_tests: [not_null]}
+      - {name: usd, data_type: double, data_tests: [not_null]}
 
   - name: vanta_eval_sales_totals
     description: Self-reported evaluation sales lifetime totals, 1 row or 0 when skipped (mirrors fetch_eval_sales).
