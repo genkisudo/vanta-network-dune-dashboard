@@ -1,9 +1,13 @@
 """Sanity checks and baseline helpers shared by sync_dune.py and dbt/scripts/upload_marts.py."""
+import calendar
+import time
 
 SANITY_TOL_USD = 1.0         # $1 slack for rounding on USD totals
 SANITY_MAX_ROW_DROP = 0.01   # append-only feeds: abort on a drop larger than 1%
 SANITY_MAX_MOVE = 0.60       # balances and prices: abort on a day-on-day move larger than ±60%
 SANITY_LEDGER_TOL = 0.05     # on-chain CSV rows vs verify.json verifiable_rewards (equal on 2026-11-28: 353 / 353)
+FRESHNESS_EVAL_MAX_H = 48    # /api/transparency refreshes daily ~06:00 UTC; >48h = missed a full cycle
+FRESHNESS_HISTORY_MAX_H = 72  # Taostats daily pool/conviction history; >72h = 3+ days behind
 GROW_COUNTS = ("payout_rows", "traders_paid")                 # ledgers: never go down
 GROW_USD = ("onchain_paid_usd", "paid_to_date_usd")
 APPEND_ROWS = ("burns_rows", "outflows_rows", "buyback_rows", "pool_history_rows")
@@ -98,3 +102,31 @@ def eval_sales_check(eval_sales, last):
         if c is not None and p is not None and c < p - tol:
             bad.append(f"{k} went down: {p:,} -> {c:,}")
     return bad
+
+
+def _age_hours(iso_ts, now):
+    if not iso_ts or not isinstance(iso_ts, str):
+        return None
+    try:
+        epoch = calendar.timegm(time.strptime(iso_ts[:19], "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return None
+    return (now - epoch) / 3600.0
+
+
+def freshness_warnings(hist, conviction_history, eval_sales, now=None):
+    """Warn (never abort) if an upstream feed stops advancing: eval sales >48h old or daily histories >72h behind."""
+    now = time.time() if now is None else now
+    warns = []
+    if eval_sales and eval_sales[2]:
+        as_of = eval_sales[2][0].get("as_of")
+        age = _age_hours(as_of, now)
+        if age is not None and age > FRESHNESS_EVAL_MAX_H:
+            warns.append(f"vanta_eval_sales_totals as_of is {age:.0f}h old ({as_of} > {FRESHNESS_EVAL_MAX_H}h)")
+    for name, rows in (("taostats_sn8_pool_history", hist), ("vanta_conviction_history", conviction_history)):
+        if rows:
+            latest = max((r.get("ts") or "" for r in rows), default="")
+            age = _age_hours(latest, now)
+            if age is not None and age > FRESHNESS_HISTORY_MAX_H:
+                warns.append(f"{name} latest row is {age:.0f}h old ({latest} > {FRESHNESS_HISTORY_MAX_H}h)")
+    return warns

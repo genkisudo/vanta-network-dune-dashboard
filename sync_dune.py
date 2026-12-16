@@ -514,19 +514,26 @@ def rebuild_history(folder):
 # last fully successful run's headline numbers, kept in state/ (restored with the burns cache in CI).
 BASELINE = os.path.join(HERE, "state", "last_good.json")
 from vanta_sync.sanity import (  # noqa: E402, F401
-    APPEND_ROWS, GROW_COUNTS, GROW_USD, MOVES, SANITY_LEDGER_TOL, SANITY_MAX_MOVE, SANITY_MAX_ROW_DROP,
-    SANITY_TOL_USD, baseline_row, conviction_history_check, conviction_move, eval_sales_check, sanity_check,
+    APPEND_ROWS, FRESHNESS_EVAL_MAX_H, FRESHNESS_HISTORY_MAX_H, GROW_COUNTS, GROW_USD, MOVES, SANITY_LEDGER_TOL,
+    SANITY_MAX_MOVE, SANITY_MAX_ROW_DROP, SANITY_TOL_USD, baseline_row, conviction_history_check, conviction_move,
+    eval_sales_check, freshness_warnings, sanity_check,
 )
 
 
-def load_baseline():
+def load_baseline(alert=False):
     try:
         with open(BASELINE) as f:
             return json.load(f)
     except FileNotFoundError:
-        log.warning("sanity: no baseline at %s (first run or cache miss); day-on-day checks skipped", BASELINE)
+        msg = f"no baseline at {BASELINE} (first run or cache miss); day-on-day checks skipped"
+        log.warning("sanity: %s", msg)
+        if alert:
+            write_step_summary(msg, heading="Sanity baseline missing", table="last_good.json")
     except (OSError, ValueError) as e:
-        log.warning("sanity: unreadable baseline (%s); day-on-day checks skipped", e)
+        msg = f"unreadable baseline ({e}); day-on-day checks skipped"
+        log.warning("sanity: %s", msg)
+        if alert:
+            write_step_summary(msg, heading="Sanity baseline unreadable", table="last_good.json")
     return None
 
 
@@ -662,7 +669,7 @@ def main():
                 or not totals[0]["paid_to_date_usd"]:
             raise RuntimeError("empty dataset from Taostats; refusing to clear Dune tables")
         override = os.environ.get("SANITY_OVERRIDE") == "1"  # deliberate manual run after a real, large change
-        last = load_baseline()
+        last = load_baseline(alert=not dry)
         cur = baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction,
                            excluded_payout_rows=excluded_payout_rows, conviction_history=conviction_history)
         if eval_sales and (bad := eval_sales_check(eval_sales, last)):
@@ -689,6 +696,10 @@ def main():
                                    heading="Sync aborted: sanity check failed", table="all tables")
                 raise RuntimeError(f"sanity check failed, refusing to clear Dune tables: {msg}")
             log.warning("sanity: SANITY_OVERRIDE=1, continuing despite: %s", msg)
+        if warns := freshness_warnings(hist, conviction_history, eval_sales):
+            msg = "; ".join(warns)
+            log.warning("freshness: %s", msg)
+            write_step_summary(msg, heading="Stale upstream feed(s)", table="freshness")
         tables = [
             ("taostats_sn8_snapshot", snap), ("taostats_sn8_pool_history", hist), ("taostats_sn8_alpha_burns", burns),
             ("vanta_payouts", payouts), ("vanta_payout_totals", totals), ("vanta_reserve_outflows", outflows),

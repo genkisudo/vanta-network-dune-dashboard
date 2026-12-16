@@ -61,7 +61,7 @@ def _one(*keys):
     return extract
 
 
-# Headline numbers per table, in sync_dune.baseline_row() terms, so sync_dune.sanity_check() can judge a mart.
+# Headline numbers per table (all 17 TABLES), in sync_dune.baseline_row() terms, so gate() checks every mart.
 HEADLINES = {
     "vanta_payouts": lambda r: {"payout_rows": len(r), "onchain_paid_usd": sum(x.get("amount_usd") or 0 for x in r)},
     "vanta_payout_totals": _one(("paid_to_date_usd",) * 2, ("traders_paid",) * 2, ("verifiable_rewards",) * 2),
@@ -74,7 +74,43 @@ HEADLINES = {
     "vanta_conviction_snapshot": _one(("conviction_alpha", "alpha_locked")),
     "vanta_conviction_history": lambda r: {"conviction_history_rows": len(r)},
     "taostats_sn8_snapshot": _one(("alpha_price_tao",) * 2),
+    "vanta_network_snapshot": _one(("total_traders",) * 2, ("funded_traders",) * 2, ("volume_30d_usd",) * 2),
+    "hl_vault_snapshot": _one(("account_value_usd",) * 2),
+    "vanta_sn8_payout_verification": lambda r: {
+        "sn8_verify_rows": len(r),
+        "excluded_payout_rows": sum(1 for x in r if x.get("status") == "to_vanta_wallet"),
+    },
+    "vanta_eval_sales_daily": lambda r: {
+        "eval_daily_rows": len(r),
+        "eval_daily_usd": sum(x.get("usd") or 0 for x in r),
+    },
+    "vanta_eval_sales_by_size": lambda r: {
+        "eval_by_size_rows": len(r),
+        "eval_by_size_usd": sum(x.get("usd") or 0 for x in r),
+    },
+    "vanta_eval_sales_totals": _one(("eval_net_usd", "net_usd"), ("eval_sales", "sales")),
 }
+
+
+def _extra_mart_checks(cur, py):
+    """Sanity checks for the 6 optional/non-core marts not covered by sync_dune.sanity_check()."""
+    bad = []
+    for k in ("sn8_verify_rows", "eval_daily_rows", "eval_by_size_rows"):
+        c, p = cur.get(k), py.get(k)
+        if c is not None and p and c < p * (1 - s.SANITY_MAX_ROW_DROP):
+            bad.append(f"{k} dropped more than {s.SANITY_MAX_ROW_DROP:.0%}: {p:,} -> {c:,}")
+    for k in ("eval_net_usd", "eval_daily_usd", "eval_by_size_usd"):
+        c, p = cur.get(k), py.get(k)
+        if c is not None and p is not None and abs(c - p) > s.SANITY_TOL_USD:
+            bad.append(f"{k} differs from Python rows: ${p:,.2f} -> ${c:,.2f}")
+    c, p = cur.get("eval_sales"), py.get("eval_sales")
+    if c is not None and p is not None and c != p:
+        bad.append(f"eval_sales differs from Python rows: {p:,} -> {c:,}")
+    for k in ("account_value_usd", "total_traders", "volume_30d_usd"):
+        c, p = cur.get(k), py.get(k)
+        if c is not None and p and abs(c / p - 1) > s.SANITY_MAX_MOVE:
+            bad.append(f"{k} moved {c / p - 1:+.0%} vs Python rows ({p:,.6g} -> {c:,.6g})")
+    return bad
 
 
 def gate(table, mart_rows, shadow_dir):
@@ -96,6 +132,7 @@ def gate(table, mart_rows, shadow_dir):
         bad.append(msg)
     if msg := s.conviction_history_check(cur, py):  # not in APPEND_ROWS: a truncated history refuses the mart
         bad.append(msg)
+    bad.extend(_extra_mart_checks(cur, py))
     return bad
 
 

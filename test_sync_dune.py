@@ -1068,6 +1068,36 @@ class Sanity(_Base):
             f.write("{not json")
         self.assertIsNone(s.load_baseline())
 
+    def test_load_baseline_alerts_when_missing_or_corrupt(self):
+        alerts = os.path.join(os.path.dirname(s.BASELINE), "alerts.md")
+        with mock.patch.dict(s.os.environ, {"ALERTS_FILE": alerts}):
+            self.assertIsNone(s.load_baseline(alert=True))
+            with open(alerts) as f:
+                self.assertIn("Sanity baseline missing", f.read())
+            with open(s.BASELINE, "w") as f:
+                f.write("{bad json")
+            self.assertIsNone(s.load_baseline(alert=True))
+            with open(alerts) as f:
+                self.assertIn("Sanity baseline unreadable", f.read())
+
+    def test_freshness_warnings(self):
+        import calendar
+        import time as _time
+        now = calendar.timegm(_time.strptime("2026-12-16T06:45:00", "%Y-%m-%dT%H:%M:%S"))
+        fresh_hist = [{"ts": "2026-12-15T00:00:00Z"}]
+        fresh_conv = [{"ts": "2026-12-15T00:00:00Z"}]
+        fresh_eval = ([], [], [{"as_of": "2026-12-16T06:00:00Z"}])
+        self.assertEqual(s.freshness_warnings(fresh_hist, fresh_conv, fresh_eval, now=now), [])
+
+        stale_hist = [{"ts": "2026-12-12T00:00:00Z"}]
+        stale_conv = [{"ts": "2026-12-10T00:00:00Z"}]
+        stale_eval = ([], [], [{"as_of": "2026-12-13T06:00:00Z"}])
+        warns = s.freshness_warnings(stale_hist, stale_conv, stale_eval, now=now)
+        self.assertEqual(len(warns), 3)
+        self.assertTrue(any("vanta_eval_sales_totals" in w for w in warns))
+        self.assertTrue(any("taostats_sn8_pool_history" in w for w in warns))
+        self.assertTrue(any("vanta_conviction_history" in w for w in warns))
+
 
 class SanityMain(_Base):
     """main(): a failed check never touches Dune; a good run writes the baseline; the override continues."""
