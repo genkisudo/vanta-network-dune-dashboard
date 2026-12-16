@@ -72,6 +72,11 @@ jobs:
           path: state/
           key: sn8-burns-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: sn8-burns-              # restore the latest; on a miss the sync backfills in full
+      - name: Alert if backup cron had to take over
+        # If schedule wasn't skipped by guard, Cloud Scheduler missed the last 22h (likely expired PAT or job issue).
+        if: github.event_name == 'schedule'
+        run: |
+          echo "- Backup GitHub cron ran (no successful sync in the last 22h): check GCP Cloud Scheduler \`vanta-sync-daily\` and its GitHub PAT expiry." >> "$ALERTS_FILE"
       - name: Sync (incremental burns)
         env:
           TAOSTATS_API_KEY: ${{ secrets.TAOSTATS_API_KEY }}
