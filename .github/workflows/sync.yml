@@ -1,12 +1,12 @@
 name: Daily SN8 → Dune sync
 
 on:
-  # Primary trigger: Google Cloud Scheduler (project vanta-dune-history) POSTs a workflow_dispatch at 06:30 UTC.
-  # Update the Cloud Scheduler job vanta-sync-daily to "30 6 * * *" UTC; this file only sets the backup cron.
-  # 06:30 (was 06:17) is after Vanta's ~06:00 /api/transparency refresh, so eval sales are not a day stale.
+  # Primary trigger: Google Cloud Scheduler (project vanta-dune-history) POSTs a workflow_dispatch at 06:45 UTC.
+  # Cloud Scheduler job vanta-sync-daily is set to "45 6 * * *" UTC; this file only sets the backup cron.
+  # 06:45 (was 06:17) gives a buffer after Vanta's ~06:00 /api/transparency refresh, so eval sales are not a day stale.
   # GitHub's own cron below is only a backup: it has started 9-12 h late (15:33-18:12 UTC, 2026-11-23..28).
   schedule:
-    - cron: "30 6 * * *"  # backup; skipped by the guard job if a run already succeeded today
+    - cron: "45 6 * * *"  # backup; skipped by the guard job if a run already succeeded today
   workflow_dispatch:
     inputs:
       sanity_override:
