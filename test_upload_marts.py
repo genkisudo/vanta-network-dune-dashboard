@@ -179,6 +179,45 @@ class UploadMarts(unittest.TestCase):  # unittest needs one class; the tests the
             bad = um.gate("vanta_conviction_history", py_rows[:50], d)
             self.assertTrue(bad and "conviction_history_rows dropped" in bad[0], bad)
 
+    def test_every_table_has_headline_gate(self):
+        self.assertEqual(set(um.HEADLINES), set(s.TABLES))
+
+    def test_extra_marts_gated(self):
+        with tempfile.TemporaryDirectory() as d:
+            fixtures = {
+                "vanta_eval_sales_totals": [{"net_usd": 750_000.0, "sales": 2900}],
+                "vanta_eval_sales_daily": [{"usd": 1000.0} for _ in range(10)],
+                "vanta_eval_sales_by_size": [{"usd": 5000.0}, {"usd": 5000.0}],
+                "vanta_sn8_payout_verification": [{"status": "verified"} for _ in range(20)],
+                "hl_vault_snapshot": [{"account_value_usd": 85_000.0}],
+                "vanta_network_snapshot": [{"total_traders": 6000, "funded_traders": 500, "volume_30d_usd": 2e9}],
+            }
+            for t, rows in fixtures.items():
+                with open(os.path.join(d, f"{t}.ndjson"), "w", encoding="utf-8") as f:
+                    f.write("\n".join(json.dumps(r) for r in rows))
+                self.assertEqual(um.gate(t, rows, d), [])
+
+            self.assertTrue(um.gate("vanta_eval_sales_totals", [{"net_usd": 700_000.0, "sales": 2900}], d))
+            self.assertTrue(um.gate("vanta_eval_sales_totals", [{"net_usd": 750_000.0, "sales": 2800}], d))
+            self.assertTrue(um.gate("vanta_eval_sales_daily", [{"usd": 1000.0} for _ in range(5)], d))
+            self.assertTrue(um.gate("vanta_eval_sales_by_size", [{"usd": 5000.0}], d))
+            self.assertTrue(um.gate("vanta_sn8_payout_verification", [{"status": "verified"} for _ in range(10)], d))
+            self.assertTrue(um.gate("hl_vault_snapshot", [{"account_value_usd": 10_000.0}], d))
+            self.assertTrue(um.gate("vanta_network_snapshot",
+                                    [{"total_traders": 1000, "funded_traders": 500, "volume_30d_usd": 2e9}], d))
+
+    def test_payouts_gate_accounts_for_excluded_subaccounts(self):
+        with tempfile.TemporaryDirectory() as d:
+            # 100 verifiable rewards = 90 trader payouts + 10 excluded (to_vanta_wallet) -> >5% excluded
+            payouts = [{"amount_usd": 100.0} for _ in range(90)]
+            totals = [{"paid_to_date_usd": 15_000.0, "traders_paid": 80, "verifiable_rewards": 100}]
+            sn8_verify = [{"status": "to_vanta_wallet"} for _ in range(10)] + [{"status": "verified"} for _ in range(5)]
+            for name, rows in (("vanta_payouts", payouts), ("vanta_payout_totals", totals),
+                               ("vanta_sn8_payout_verification", sn8_verify)):
+                with open(os.path.join(d, f"{name}.ndjson"), "w", encoding="utf-8") as f:
+                    f.write("\n".join(json.dumps(r) for r in rows))
+            self.assertEqual(um.gate("vanta_payouts", payouts, d), [])
+
 
 class SchemaParity(unittest.TestCase):
     def test_check_db_passes_and_catches_drift(self):
