@@ -46,7 +46,7 @@
       "text": "## Evaluation Sales\n---\n**Evaluation sales** = Vanta's net sales of trader evaluations since 2026-02-25, card and crypto, as self-reported on its [transparency page](https://www.vantatrading.io/transparency) (not verifiable on-chain). Synced daily; the current week is partial."
     },
     {
-      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** is mostly SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha \u00d7 pool price \u00d7 TAO/USD, Taostats). USDC in the Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3` is only about $59 (2026-12-14).\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.\n- **Locked in conviction** = SN8 alpha the owner wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` has locked to its own hotkey (Taostats). The lock is already inside the treasury. Perpetual: it cannot be unstaked, and the conviction score equals the locked alpha. USD = locked TAO \u00d7 TAO/USD. Other wallets' locks are not included.",
+      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha \u00d7 pool price \u00d7 TAO/USD, Taostats) plus live USDC in Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3` (Dune Base data).\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.\n- **Locked in conviction** = SN8 alpha the owner wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` has locked to its own hotkey (Taostats). The lock is already inside the treasury. Perpetual: it cannot be unstaked, and the conviction score equals the locked alpha. USD = locked TAO \u00d7 TAO/USD. Other wallets' locks are not included.",
       "position": {
         "row": 65,
         "col": 0,
@@ -73,7 +73,7 @@
       }
     },
     {
-      "text": "## Hyperliquid Vault\n---\n[Vanta Net Exposure Vault](https://app.hyperliquid.xyz/vaults/0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1) `0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1`, from Hyperliquid's public API. **Value** = vault account value; **PnL** = all-time profit and loss in USD; **Commission** = share of depositor profits the vault leader takes.",
+      "text": "## Hyperliquid Vault\n---\n[Vanta Net Exposure Vault](https://app.hyperliquid.xyz/vaults/0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1) (`0x5580ac4fc2d0b5e1792edf0b3ede4f97edca57b1`), from Hyperliquid's public API. **Value** = vault account value; **PnL** = all-time profit and loss in USD; **Commission** = share of depositor profits the vault leader takes.",
       "position": {
         "row": 102,
         "col": 0,
