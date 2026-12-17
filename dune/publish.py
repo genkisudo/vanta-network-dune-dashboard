@@ -140,7 +140,7 @@ TILES = [  # (key in ids.json, query key it reads, viz name, counter options); r
      counter("paid_all_rails_usd", "On-chain + bank, lifetime", "$")),
     ("tile_total_paid", "kpis", "Onchain Payouts (bank withdrawals excluded)",
      counter("total_usd", "On Base and Bittensor, from 2026-06-30", "$")),
-    ("tile_reserve", "kpis", "On-chain reserve", counter("reserve_usd", "Mostly SN8 alpha (Base USDC ~$59)", "$")),
+    ("tile_reserve", "kpis", "On-chain reserve", counter("reserve_usd", "SN8 alpha + Base USDC", "$")),
     ("tile_buyback_received", "buyback", "Lifetime assets received",
      counter("received_usd", "Lifetime assets received", "$")),
     ("tile_buyback_deployed_usd", "buyback", "Alpha deployed (USD)",
