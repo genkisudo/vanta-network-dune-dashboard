@@ -20,7 +20,7 @@ import json, os, re, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 IDS = os.path.join(HERE, "ids.json")
 GAP = 10.0  # seconds between Dune calls (be gentle: free plan rate limits)
-DASHBOARD = "Vanta Trading Payouts & Reserve"
+DASHBOARD = "Vanta Network"
 LAYOUT = os.path.join(HERE, "dashboard.json")  # text widgets + every widget's position; the dashboard's source of truth
 
 
@@ -318,7 +318,8 @@ def main():
             pull_layout(ids, dry)
         if ids.get("dashboard_id") and "--dashboard" in sys.argv:  # replaces ALL widgets: send everything from dashboard.json
             text, viz = widgets(ids, load_layout())
-            dune("dashboard", "update", str(ids["dashboard_id"]), "--text-widgets", json.dumps(text, ensure_ascii=False),
+            dune("dashboard", "update", str(ids["dashboard_id"]), "--name", DASHBOARD,
+                 "--text-widgets", json.dumps(text, ensure_ascii=False),
                  "--visualization-widgets", json.dumps(viz), dry=dry)
             print(f"updated dashboard #{ids['dashboard_id']}")
         if not ids.get("dashboard_id"):
