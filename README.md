@@ -13,7 +13,7 @@ flowchart LR
   T[Taostats API<br/>SN8 pool, burns, reserve,<br/>conviction, extrinsics] --> S
   VA[Vanta validator API<br/>traders, 30-day volume] --> S
   HL[Hyperliquid API<br/>vaultDetails] --> S
-  S[sync_dune.py<br/>GitHub Actions, daily 06:30 UTC<br/>via Cloud Scheduler] -->|Python-sourced tables| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
+  S[sync_dune.py<br/>GitHub Actions, daily 06:45 UTC<br/>via Cloud Scheduler] -->|Python-sourced tables| D[(Dune uploaded tables<br/>blockchain_explorators.*)]
   S -->|raw_out + seed| DBT[dbt Core + DuckDB in CI<br/>bronze → silver → gold<br/>shadow compare + upload_marts.py]
   DBT -->|DBT_TABLES<br/>with Python fallback| D
   B[(Dune native Base data<br/>USDC payout wallet)] --> Q
@@ -111,7 +111,7 @@ dbt/scripts/pull_bronze.sh && dbt/dbt.sh build
 | Path | Purpose |
 |---|---|
 | `sync_dune.py` | Sync entrypoint (orchestration, fetchers, history, CLI) |
-| `vanta_sync/` | Extracted sync modules: `schemas.py` (Dune schemas), `sanity.py` (sanity gates), `dune.py` (Dune client & state), `taostats.py` (Taostats client, units, raw landing) |
+| `vanta_sync/` | Extracted sync modules: `schemas.py` (Dune schemas), `sanity.py` (sanity gates), `dune.py` (Dune client & state), `taostats.py` (Taostats client & pagination), `transforms.py` (pure payload transforms), `units.py` (unit/timestamp helpers), `storage.py` (atomic JSON, raw landing, step summaries) |
 | `dune/` | Saved dashboard SQL, `publish.py`, and `ids.json` (Dune IDs; keep it, or reruns create duplicates) |
 | `test_*.py` | Offline unit tests |
 | `.github/workflows/sync.yml` | Daily scheduled run (secrets: `TAOSTATS_API_KEY`, `DUNE_API_KEY`, `VALIDATOR_API_KEY`) |
@@ -179,6 +179,6 @@ flowchart LR
 2. **Make skipped data easier to notice.** Done 2026-11-28: a failed run or any skipped table, sanity abort or shadow mismatch opens or comments on a "Sync alert" GitHub issue (GitHub mails you). A "data as of" tile on the dashboard was considered and dropped (2026-11-29).
 3. **Add a monthly payouts bar chart.** The headline counters (total paid, reserve, traders) are already on the dashboard (PR #10). A monthly bar chart from `vanta_payouts` is still open. It's a few `publish.py` calls with no new data.
 4. ~~**Pin dependencies.**~~ Done 2026-11-28: uv with `pyproject.toml` + `uv.lock` (every package, incl. dbt and ruff, at an exact version; CI uses `uv sync --locked`).
-5. ~~**Make the daily schedule reliable.**~~ Done 2026-11-28: Google Cloud Scheduler starts the workflow (`workflow_dispatch`); GitHub's cron, which ran 9–12 h late, is only a backup and skips itself if a run already succeeded that day. Moved from 06:17 to 06:30 UTC on 2026-12-14 so `/api/transparency` is not still the previous day. The backup cron in `sync.yml` is `30 6 * * *`; Cloud Scheduler job `vanta-sync-daily` has to be updated to the same schedule.
+5. ~~**Make the daily schedule reliable.**~~ Done 2026-11-28: Google Cloud Scheduler starts the workflow (`workflow_dispatch`); GitHub's cron, which ran 9–12 h late, is only a backup and skips itself if a run already succeeded that day. Aligned to 06:45 UTC on 2026-12-16 so `/api/transparency` is not still the previous day. The backup cron in `sync.yml` is `45 6 * * *`; Cloud Scheduler job `vanta-sync-daily` uses the same schedule.
 6. **Finish the dbt move.** Gold marts for every Python-built table and a row-by-row shadow comparison in CI are done (2026-11-28; 14/14 tables identical on a live check). Since 2026-11-29 a sanity gate checks each mart against the Python rows before it's uploaded (PR #50). `treasury_reserve` was switched on 2026-12-07 after 7+ matching daily runs. Still open: the other tables in a few groups (snapshot tables next, `vanta_payouts` and burns last) ([plan](docs/dbt-duckdb-plan.md)). Prefect is no longer planned.
 7. **Chart already-synced data & expand Validator API metrics (next session).** Add dashboard charts for tables already synced to Dune (Evaluation Sales vs. Payouts & Buybacks, SN8 alpha burns & pool history, Evaluation Sales by Account Size, and `vanta_daily_history` trends), and add more metrics from the Vanta Validator API rather than relying on self-reported pass rates from `/api/transparency`.
