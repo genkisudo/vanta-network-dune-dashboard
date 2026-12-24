@@ -6,6 +6,8 @@ import os
 import time
 import requests
 
+from vanta_sync.storage import write_json_atomic
+
 log = logging.getLogger("sn8sync")
 
 DUNE = "https://api.dune.com/api/v1"
@@ -14,7 +16,7 @@ MAX_429_RETRIES = 4
 
 
 def dune_request(method, path, *, last_dune, base_url=DUNE, gap=DUNE_GAP, max_429_retries=MAX_429_RETRIES, **kw):
-    h = kw.pop("headers", {})
+    h = dict(kw.pop("headers", None) or {})
     h["X-DUNE-API-KEY"] = os.environ["DUNE_API_KEY"]
     for attempt in range(max_429_retries + 1):
         wait = gap - (time.time() - last_dune[0])
@@ -53,11 +55,7 @@ def load_state(state, path):
 
 
 def save_state(state, path):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(state["tables"], f, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    write_json_atomic(path, state["tables"], indent=1, sort_keys=True)
 
 
 def write_shadow(shadow_out, name, body):

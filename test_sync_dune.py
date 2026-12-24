@@ -421,11 +421,24 @@ class RateLimit(_Base):
             s.dune("POST", "/b")
         self.assertEqual(self.sleeps, [s.DUNE_GAP])
 
+    def test_dune_does_not_mutate_caller_headers(self):
+        hdrs = {"Content-Type": "application/x-ndjson"}
+        with mock.patch.dict(s.os.environ, {"DUNE_API_KEY": "k"}), \
+                mock.patch.object(s.requests, "request", return_value=Resp(200, {"ok": True})):
+            s.dune("POST", "/a", headers=hdrs)
+        self.assertEqual(hdrs, {"Content-Type": "application/x-ndjson"})
+
     def test_paged_follows_next_page(self):
         pages = [{"data": [1, 2], "pagination": {"next_page": 2}}, {"data": [3], "pagination": {"next_page": None}}]
         with mock.patch.object(s, "taostats", side_effect=pages) as t:
             self.assertEqual(s.paged("/x", {"a": 1}), [1, 2, 3])
         self.assertEqual(t.call_args_list[1].args[1], {"a": 1, "page": 2, "limit": 200})
+
+    def test_paged_raises_on_max_pages_truncation(self):
+        pages = [{"data": [1], "pagination": {"next_page": 2}}, {"data": [2], "pagination": {"next_page": 3}}]
+        with mock.patch.object(s, "taostats", side_effect=pages):
+            with self.assertRaisesRegex(RuntimeError, "pagination truncated at max_pages=2"):
+                s.paged("/x", {"a": 1}, max_pages=2)
 
 
 TOTALS = [{"paid_to_date_usd": 1.0}]
@@ -846,6 +859,30 @@ class Network(_Base):
         with open(alerts) as f:
             self.assertIn("validator API failed: boom", f.read())
         shutil.rmtree(d)
+
+    def test_warn_only_summary_omits_not_updated_line(self):
+        d = tempfile.mkdtemp()
+        alerts = os.path.join(d, "alerts.md")
+        with mock.patch.dict(s.os.environ, {"ALERTS_FILE": alerts}, clear=True):
+            s.write_step_summary("feed is 49h old", heading="Stale upstream feed(s)", table="freshness", not_updated=False)
+        with open(alerts) as f:
+            txt = f.read()
+        self.assertIn("Stale upstream feed(s)", txt)
+        self.assertIn("Reason: feed is 49h old", txt)
+        self.assertNotIn("was not updated", txt)
+        shutil.rmtree(d)
+
+    def test_rebuild_history_cli_validation_and_env(self):
+        with mock.patch.dict(s.os.environ, {"DUNE_API_KEY": "k"}, clear=True), \
+                mock.patch.object(s, "load_dotenv"), \
+                mock.patch.object(s.sys, "argv", ["sync_dune.py", "--rebuild-history"]):
+            self.assertEqual(s.main(), 2)
+        with mock.patch.dict(s.os.environ, {"DUNE_API_KEY": "k"}, clear=True), \
+                mock.patch.object(s, "load_dotenv"), \
+                mock.patch.object(s, "rebuild_history", return_value=("dune.ns.vanta_daily_history", 3)) as rb, \
+                mock.patch.object(s.sys, "argv", ["sync_dune.py", "--rebuild-history", "/tmp/hist"]):
+            self.assertEqual(s.main(), 0)
+            rb.assert_called_once_with("/tmp/hist")
 
     def test_good_fetch_writes_no_summary(self):
         now = int(s.time.time() * 1000)

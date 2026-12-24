@@ -1,6 +1,6 @@
-# Plan: separate cleaning from metrics with dbt + DuckDB
+# Architecture & Cutover Record: dbt + DuckDB Medallion Pipeline
 
-Status: draft, 2026-11-24. Step 1 (raw landing) is on branch `raw-landing`. Pass-rate tables are out of scope.
+Status: **live in production** (17/17 Dune-backed gold marts enabled in `DBT_TABLES` as of 2026-12-16, with 147 dbt data tests and automatic Python fallback).
 
 ## Goal
 Today `sync_dune.py` fetches, cleans (rao→TAO, timestamps, filters, dedup) and loads in one pass, and the metric logic
@@ -83,8 +83,8 @@ overwrites (`--no-clobber`, create-only account). Silver and gold make the resul
 
 ## Steps
 
-### 1. Raw landing (done on `raw-landing`, not merged)
-Every response saved to `raw_out/<run>/` and copied to `gs://vanta-dune-history-raw/vanta/raw/YYYY/MM/DD/<run>/` on `main`.
+### 1. Raw landing (done)
+Every response saved to `raw_out/<run>/` and copied to `gs://<GCS_BUCKET>/vanta/raw/YYYY/MM/DD/<run>/` on `main`.
 **1b (before merge):** store CSV/text bodies as `.csv.gz` next to the envelope; land the `network_snapshot` output as a
 `derived` file; one-time upload of the burns cache as `vanta/seed/sn8_burns.json`. Then merge and do one manual run to
 check the GCS copy and the size per day.

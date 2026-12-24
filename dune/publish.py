@@ -18,6 +18,9 @@ Needs DUNE_API_KEY (read from ../.env, which overrides the shell env, like sync_
 import json, os, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+from vanta_sync.storage import load_dotenv_file, write_json_atomic  # noqa: E402
+
 IDS = os.path.join(HERE, "ids.json")
 GAP = 10.0  # seconds between Dune calls (be gentle: free plan rate limits)
 DASHBOARD = "Vanta Network"
@@ -179,15 +182,7 @@ calls = [0]
 
 
 def load_env():
-    f = os.path.join(HERE, "..", ".env")
-    if os.path.exists(f):
-        with open(f) as fh:
-            lines = fh.readlines()
-        for line in lines:
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                os.environ[k.strip()] = v.strip().strip('"').strip("'")
+    load_dotenv_file(os.path.join(HERE, "..", ".env"))
 
 
 def dune(*args, dry=False):
@@ -213,8 +208,7 @@ def read_json(path):
 
 
 def write_json(path, data):
-    with open(path, "w", encoding="utf-8") as fh:
-        json.dump(data, fh, indent=2)
+    write_json_atomic(path, data, indent=2)
 
 
 def load_layout():
@@ -253,8 +247,7 @@ def pull_layout(ids, dry):
     layout = {"text_widgets": [{"text": w["text"], "position": w["position"]} for w in sorted(d["text_widgets"], key=pos)],
               "visualization_widgets": [{"query": viz2key[w["visualization_id"]], "position": w["position"]}
                                         for w in sorted(d["visualization_widgets"], key=pos)]}
-    with open(LAYOUT, "w", encoding="utf-8") as f:
-        json.dump(layout, f, indent=2, ensure_ascii=False)
+    write_json_atomic(LAYOUT, layout, indent=2, ensure_ascii=False)
     print(f"saved live layout to {LAYOUT}")
 
 

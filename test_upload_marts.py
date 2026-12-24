@@ -205,6 +205,8 @@ class UploadMarts(unittest.TestCase):  # unittest needs one class; the tests the
             self.assertTrue(um.gate("hl_vault_snapshot", [{"account_value_usd": 10_000.0}], d))
             self.assertTrue(um.gate("vanta_network_snapshot",
                                     [{"total_traders": 1000, "funded_traders": 500, "volume_30d_usd": 2e9}], d))
+            self.assertTrue(um.gate("vanta_network_snapshot",
+                                    [{"total_traders": 6000, "funded_traders": 50, "volume_30d_usd": 2e9}], d))
 
     def test_payouts_gate_accounts_for_excluded_subaccounts(self):
         with tempfile.TemporaryDirectory() as d:

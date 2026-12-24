@@ -20,6 +20,8 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.4.0   # Python 3.12 from .python-version, packages from uv.lock
         with:
           enable-cache: true

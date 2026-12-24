@@ -59,12 +59,12 @@ def save_raw_response(raw_state, raw_lock, raw_skip, log, source, url, params, b
         log.warning("raw copy of %s not saved: %s", url, e)
 
 
-def append_step_summary(log, reason, heading="Validator table skipped", table="vanta_network_snapshot"):
+def append_step_summary(log, reason, heading="Validator table skipped", table="vanta_network_snapshot",
+                        not_updated=True):
     """Append a note to the GitHub Actions step summary and to ALERTS_FILE (the workflow turns that file into a
     "Sync alert" issue). No-op locally, and a write error must not fail the run."""
-    text = (f"### {heading}\n\n"
-            f"`{table}` was not updated. The last good rows on Dune were left in place.\n\n"
-            f"Reason: {reason}\n")
+    body = f"`{table}` was not updated. The last good rows on Dune were left in place.\n\n" if not_updated else ""
+    text = f"### {heading}\n\n{body}Reason: {reason}\n"
     for path in (os.environ.get("GITHUB_STEP_SUMMARY"), os.environ.get("ALERTS_FILE")):
         if not path:
             continue

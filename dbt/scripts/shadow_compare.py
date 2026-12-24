@@ -11,12 +11,11 @@ from collections import Counter
 
 import duckdb
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+import sync_dune as _sync_dune  # noqa: E402
+
 # Every Dune table sync_dune.py fully replaces (vanta_daily_history is append-only and rebuilt from GCS instead).
-TABLES = ["taostats_sn8_snapshot", "taostats_sn8_pool_history", "taostats_sn8_alpha_burns", "vanta_payouts",
-          "vanta_payout_totals", "vanta_reserve_outflows", "vanta_buyback_events", "vanta_reserve_snapshot",
-          "treasury_reserve", "vanta_conviction_snapshot", "vanta_conviction_history", "vanta_network_snapshot",
-          "hl_vault_snapshot", "vanta_sn8_payout_verification", "vanta_eval_sales_daily", "vanta_eval_sales_by_size",
-          "vanta_eval_sales_totals"]
+TABLES = list(_sync_dune.TABLES)
 IGNORE = {"synced_at"}
 
 
