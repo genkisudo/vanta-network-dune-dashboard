@@ -187,6 +187,26 @@ class Publish(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             p.get_id({"raw": "nope"}, "id")
 
+    def test_sql_columns_match_publish_viz_and_tiles(self):
+        try:
+            import sqlglot
+        except ImportError:
+            self.skipTest("sqlglot not installed")
+        cols_by_key = {}
+        for key, _, _, opts in p.QUERIES:
+            with open(os.path.join(p.HERE, key + ".sql"), encoding="utf-8") as f:
+                stmt = sqlglot.parse_one(f.read(), read="trino")
+            sql_cols = {e.alias_or_name for e in stmt.expressions}
+            cols_by_key[key] = sql_cols
+            if "columns" in opts:
+                self.assertEqual({c["name"] for c in opts["columns"]}, sql_cols, f"{key}: table viz columns drift")
+            else:
+                viz_cols = set(opts["columnMapping"]) | set(opts["seriesOptions"])
+                self.assertTrue(viz_cols <= sql_cols, f"{key}: chart references missing SQL columns {viz_cols - sql_cols}")
+        for tkey, qkey, _, opts in p.TILES:
+            self.assertIn(opts["counterColName"], cols_by_key[qkey],
+                          f"tile {tkey} references missing column {opts['counterColName']} in {qkey}.sql")
+
 
 if __name__ == "__main__":
     unittest.main()
