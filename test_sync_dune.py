@@ -860,6 +860,30 @@ class Network(_Base):
             self.assertIn("validator API failed: boom", f.read())
         shutil.rmtree(d)
 
+    def test_warn_only_summary_omits_not_updated_line(self):
+        d = tempfile.mkdtemp()
+        alerts = os.path.join(d, "alerts.md")
+        with mock.patch.dict(s.os.environ, {"ALERTS_FILE": alerts}, clear=True):
+            s.write_step_summary("feed is 49h old", heading="Stale upstream feed(s)", table="freshness", not_updated=False)
+        with open(alerts) as f:
+            txt = f.read()
+        self.assertIn("Stale upstream feed(s)", txt)
+        self.assertIn("Reason: feed is 49h old", txt)
+        self.assertNotIn("was not updated", txt)
+        shutil.rmtree(d)
+
+    def test_rebuild_history_cli_validation_and_env(self):
+        with mock.patch.dict(s.os.environ, {"DUNE_API_KEY": "k"}, clear=True), \
+                mock.patch.object(s, "load_dotenv"), \
+                mock.patch.object(s.sys, "argv", ["sync_dune.py", "--rebuild-history"]):
+            self.assertEqual(s.main(), 2)
+        with mock.patch.dict(s.os.environ, {"DUNE_API_KEY": "k"}, clear=True), \
+                mock.patch.object(s, "load_dotenv"), \
+                mock.patch.object(s, "rebuild_history", return_value=("dune.ns.vanta_daily_history", 3)) as rb, \
+                mock.patch.object(s.sys, "argv", ["sync_dune.py", "--rebuild-history", "/tmp/hist"]):
+            self.assertEqual(s.main(), 0)
+            rb.assert_called_once_with("/tmp/hist")
+
     def test_good_fetch_writes_no_summary(self):
         now = int(s.time.time() * 1000)
         coll = {"data": {"5A_1": []}}

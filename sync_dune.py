@@ -374,8 +374,8 @@ def network_snapshot(collateral, positions, now_ms, eliminations=None):
     return compute_network_snapshot(collateral, positions, now_ms, eliminations, FUNDED_BUCKETS, DAY_MS)
 
 
-def write_step_summary(reason, heading="Validator table skipped", table="vanta_network_snapshot"):
-    append_step_summary(log, reason, heading=heading, table=table)
+def write_step_summary(reason, heading="Validator table skipped", table="vanta_network_snapshot", not_updated=True):
+    append_step_summary(log, reason, heading=heading, table=table, not_updated=not_updated)
 
 
 def fetch_network_snapshot():
@@ -613,12 +613,18 @@ def main():
     setup_logging()
     load_dotenv()
     dry = "--no-dune" in sys.argv  # fetch + checks + shadow_out/ only: no Dune call, no history row, no baseline update
-    for k in ("TAOSTATS_API_KEY",) + (() if dry else ("DUNE_API_KEY",)):
+    rebuild = "--rebuild-history" in sys.argv
+    required = ("DUNE_API_KEY",) if rebuild else (("TAOSTATS_API_KEY",) + (() if dry else ("DUNE_API_KEY",)))
+    for k in required:
         if not os.environ.get(k):
             log.error("missing env var %s", k)
             return 2
-    if "--rebuild-history" in sys.argv:  # uv run python sync_dune.py --rebuild-history <folder with the bucket's .json rows>
-        name, n = rebuild_history(sys.argv[sys.argv.index("--rebuild-history") + 1])
+    if rebuild:  # uv run python sync_dune.py --rebuild-history <folder with the bucket's .json rows>
+        idx = sys.argv.index("--rebuild-history")
+        if idx + 1 >= len(sys.argv) or sys.argv[idx + 1].startswith("--"):
+            log.error("--rebuild-history requires a folder argument")
+            return 2
+        name, n = rebuild_history(sys.argv[idx + 1])
         log.info("history rebuilt: %s, %d rows", name, n)
         return 0
     t0 = time.time()
@@ -699,7 +705,7 @@ def main():
         if warns := freshness_warnings(hist, conviction_history, eval_sales):
             msg = "; ".join(warns)
             log.warning("freshness: %s", msg)
-            write_step_summary(msg, heading="Stale upstream feed(s)", table="freshness")
+            write_step_summary(msg, heading="Stale upstream feed(s)", table="freshness", not_updated=False)
         tables = [
             ("taostats_sn8_snapshot", snap), ("taostats_sn8_pool_history", hist), ("taostats_sn8_alpha_burns", burns),
             ("vanta_payouts", payouts), ("vanta_payout_totals", totals), ("vanta_reserve_outflows", outflows),
