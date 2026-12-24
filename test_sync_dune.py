@@ -396,6 +396,16 @@ class RateLimit(_Base):
             self.assertEqual(s.dune("POST", "/uploads"), {"ok": 1})
         self.assertIn(60, self.sleeps)
 
+    def test_429_respects_and_clamps_retry_after_header(self):
+        r1 = Resp(429)
+        r1.headers = {"Retry-After": "12"}
+        r2 = Resp(429)
+        r2.headers = {"Retry-After": "999"}
+        with mock.patch.object(s.requests, "get", side_effect=[r1, r2, Resp(200, {"data": [1]})]):
+            self.assertEqual(s.taostats("/a", {}), {"data": [1]})
+        self.assertIn(12.0, self.sleeps)
+        self.assertIn(120, self.sleeps)
+
     def test_dune_retries_network_error_and_5xx(self):
         s._last_dune[0] = 0.0
         err = s.requests.Timeout("timeout")

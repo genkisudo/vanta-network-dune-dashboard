@@ -7,6 +7,7 @@ import time
 import requests
 
 from vanta_sync.storage import write_json_atomic
+from vanta_sync.units import retry_after_seconds
 
 log = logging.getLogger("sn8sync")
 
@@ -32,8 +33,9 @@ def dune_request(method, path, *, last_dune, base_url=DUNE, gap=DUNE_GAP, max_42
                 continue
             raise RuntimeError(f"Dune {method} {path}: {e}") from e
         if r.status_code == 429 and attempt < max_429_retries:
-            log.warning("429 from Dune on %s %s, backing off 60s (attempt %d)", method, path, attempt + 1)
-            time.sleep(60)
+            backoff = retry_after_seconds(r)
+            log.warning("429 from Dune on %s %s, backing off %ss (attempt %d)", method, path, backoff, attempt + 1)
+            time.sleep(backoff)
             continue
         if r.status_code >= 500 and attempt < 2:
             log.warning("%s from Dune on %s %s, retrying in 30s (attempt %d)", r.status_code, method, path, attempt + 1)
