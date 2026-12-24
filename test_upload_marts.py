@@ -169,6 +169,8 @@ class UploadMarts(unittest.TestCase):  # unittest needs one class; the tests the
 
     def test_timestamps_formatted_like_the_sync(self):
         self.assertEqual(um.to_json(dt.datetime(2026, 11, 28, 6, 17, 1)), "2026-11-28T06:17:01Z")
+        tz_plus2 = dt.timezone(dt.timedelta(hours=2))
+        self.assertEqual(um.to_json(dt.datetime(2026, 11, 28, 8, 17, 1, tzinfo=tz_plus2)), "2026-11-28T06:17:01Z")
 
     def test_conviction_history_gate_catches_truncated_mart(self):
         with tempfile.TemporaryDirectory() as d:

@@ -21,6 +21,8 @@ log = logging.getLogger("upload_marts")
 def to_json(v):
     """A mart value as sync_dune would send it: UTC timestamps as YYYY-MM-DDTHH:MM:SSZ, decimals as floats."""
     if isinstance(v, dt.datetime):
+        if v.tzinfo is not None:
+            v = v.astimezone(dt.timezone.utc)
         return v.strftime("%Y-%m-%dT%H:%M:%SZ")
     if isinstance(v, decimal.Decimal):
         return float(v)
