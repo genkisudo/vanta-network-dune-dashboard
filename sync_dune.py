@@ -613,8 +613,14 @@ def main():
     setup_logging()
     load_dotenv()
     dry = "--no-dune" in sys.argv  # fetch + checks + shadow_out/ only: no Dune call, no history row, no baseline update
+    extract_only = "--extract-only" in sys.argv  # fetch + raw_out/ + state caches only; dbt + upload_marts.py --standalone handles the rest
     rebuild = "--rebuild-history" in sys.argv
-    required = ("DUNE_API_KEY",) if rebuild else (("TAOSTATS_API_KEY",) + (() if dry else ("DUNE_API_KEY",)))
+    if rebuild:
+        required = ("DUNE_API_KEY",)
+    elif dry or extract_only:
+        required = ("TAOSTATS_API_KEY",)
+    else:
+        required = ("TAOSTATS_API_KEY", "DUNE_API_KEY")
     for k in required:
         if not os.environ.get(k):
             log.error("missing env var %s", k)
@@ -630,13 +636,14 @@ def main():
     t0 = time.time()
     full = "--full" in sys.argv
     try:
-        _dune_state.update(force=full, dry=dry, dbt=dbt_tables())  # --full also re-uploads tables that look unchanged
+        _dune_state.update(force=full, dry=dry, dbt=set() if extract_only else dbt_tables())
     except ValueError as e:
         log.error("%s", e)
         return 2
     _raw["run"] = raw_run_name()
     _raw["dir"] = os.path.join(RAW_OUT, _raw["run"])
-    log.info("=== SN8 sync start (namespace=%s private=%s full=%s dry=%s)", NS, PRIVATE, full, dry)
+    log.info("=== SN8 sync start (namespace=%s private=%s full=%s dry=%s extract_only=%s)",
+             NS, PRIVATE, full, dry, extract_only)
     try:
         # Two threads: Taostats calls stay strictly serial (MIN_GAP rate limit) in this thread, while the other
         # APIs (Vanta, validator, Hyperliquid), which don't share that limit, run in the second one meanwhile.
@@ -654,11 +661,16 @@ def main():
             payouts, totals, network, hl_vault, eval_sales = web.result()
         try:  # optional: a Taostats problem here skips only the verification table
             # Verification sees every ledger row, including EXCLUDED_PAYOUT_SUBACCOUNTS (status to_vanta_wallet).
-            sn8_verify = sn8_verification(payouts, fetch_sn8_txs(payouts), outflows)
+            sn8_txs = fetch_sn8_txs(payouts)
+            sn8_verify = None if extract_only else sn8_verification(payouts, sn8_txs, outflows)
         except Exception as e:
             log.warning("sn8 payout verification skipped: %s", e)
             write_step_summary(str(e), heading="SN8 payout verification skipped", table="vanta_sn8_payout_verification")
             sn8_verify = None
+        if extract_only:
+            log.info("=== SN8 extract-only OK in %.0fs, %d Taostats calls, %d raw responses saved",
+                     time.time() - t0, stats["taostats_calls"], _raw["n"])
+            return 0
         excluded_payout_rows = sum(1 for p in payouts if payout_excluded(p))
         payouts = without_excluded_payouts(payouts)  # KPIs, history and vanta_payouts omit these rows
         log.info("fetched: vanta payouts=%d $%.0f (%s..%s) reserve outflows=%d reserve alpha=%.1f usd=%.0f",

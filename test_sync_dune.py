@@ -1352,5 +1352,31 @@ class ConvictionHistory(_Base):
         ws.assert_called_once()
 
 
+class ExtractOnly(_Base):
+    def test_extract_only_fetches_without_dune_or_baseline(self):
+        with mock.patch.dict(s.os.environ, {"TAOSTATS_API_KEY": "k"}, clear=True), \
+                mock.patch.object(s, "load_dotenv"), \
+                mock.patch.object(s.sys, "argv", ["sync_dune.py", "--extract-only"]), \
+                mock.patch.object(s, "fetch_snapshot", return_value=[{"ts": "t", "alpha_price_tao": 1.0}]), \
+                mock.patch.object(s, "fetch_pool_history", return_value=[{"ts": "t"}]), \
+                mock.patch.object(s, "fetch_burns", return_value=[{"ts": "t"}]), \
+                mock.patch.object(s, "fetch_outflows", return_value=[{"ts": "t"}]), \
+                mock.patch.object(s, "fetch_reserve", return_value=[{"alpha_balance": 1.0, "total_usd": 1.0, "tao_usd": 1.0}]), \
+                mock.patch.object(s, "fetch_buyback", return_value=[{"ts": "t"}]), \
+                mock.patch.object(s, "fetch_treasury", return_value=[{"total_tao": 1.0, "tao_usd": 200.0}]), \
+                mock.patch.object(s, "conviction_rows", return_value=[]), \
+                mock.patch.object(s, "conviction_history_rows", return_value=[]), \
+                mock.patch.object(s, "fetch_other_apis", return_value=([{"ts": "t", "amount_usd": 1.0}], [{"paid_to_date_usd": 1.0}], None, None, None)), \
+                mock.patch.object(s, "fetch_sn8_txs", return_value={}) as ftx, \
+                mock.patch.object(s, "publish") as pub, \
+                mock.patch.object(s, "append_history") as hist, \
+                mock.patch.object(s, "save_baseline") as base:
+            self.assertEqual(s.main(), 0)
+        ftx.assert_called_once()
+        pub.assert_not_called()
+        hist.assert_not_called()
+        base.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

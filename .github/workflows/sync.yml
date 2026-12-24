@@ -89,11 +89,15 @@ jobs:
           HISTORY_APPEND: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}   # only main appends a daily history row
           DBT_TABLES: ${{ vars.DBT_TABLES }}   # tables uploaded from dbt below instead (repo variable; empty = none)
           SANITY_OVERRIDE: ${{ inputs.sanity_override && '1' || '' }}   # manual dispatch only; Cloud Scheduler and cron never set it
-        run: uv run --no-sync python sync_dune.py
-      - name: dbt shadow comparison (warn only; local files, no Dune or API calls)
-        # Builds the gold marts from this run's raw files and compares them row by row with what the sync sent
-        # (shadow_out/). Exit criterion for the switch-over: consecutive daily runs with 17/17 matches.
-        if: always() && hashFiles('shadow_out/*.ndjson') != ''
+        run: |
+          if [ "${{ vars.DBT_STANDALONE }}" = "true" ]; then
+            uv run --no-sync python sync_dune.py --extract-only
+          else
+            uv run --no-sync python sync_dune.py
+          fi
+      - name: dbt build (and shadow comparison when DBT_STANDALONE != true)
+        # Builds the gold marts from this run's raw files. In legacy mode, compares row by row with shadow_out/.
+        if: always() && (vars.DBT_STANDALONE == 'true' && hashFiles('raw_out/**') != '' || hashFiles('shadow_out/*.ndjson') != '')
         continue-on-error: true
         run: |
           touch dbt_build_failed   # removed only after a clean build; upload_marts.py inspects run_results.json on failure
@@ -101,17 +105,27 @@ jobs:
           if dbt/scripts/shadow_bronze.sh; then
             BRONZE_PATH="$GITHUB_WORKSPACE/shadow_bronze" DBT_TARGET=prod dbt/dbt.sh build --select +path:models/marts \
               && rm dbt_build_failed \
-              || echo "::warning::dbt build had errors; comparing the marts that were built"
-            uv run --no-sync python dbt/scripts/shadow_compare.py --db dbt/prod.duckdb --shadow shadow_out
+              || echo "::warning::dbt build had errors; upload_marts.py will inspect run_results.json"
+            if [ "${{ vars.DBT_STANDALONE }}" != "true" ]; then
+              uv run --no-sync python dbt/scripts/shadow_compare.py --db dbt/prod.duckdb --shadow shadow_out
+            fi
           else
-            echo "::warning::shadow_bronze.sh failed; skipping dbt build and shadow comparison"
+            echo "::warning::shadow_bronze.sh failed; skipping dbt build"
           fi
+      - name: Upload dbt-sourced tables (DBT_STANDALONE)
+        # Dbt-only mode: runs sanity/freshness checks, Dune uploads, daily history, and baseline directly from gold marts.
+        if: vars.DBT_STANDALONE == 'true' && hashFiles('raw_out/**') != ''
+        env:
+          DUNE_API_KEY: ${{ secrets.DUNE_API_KEY }}
+          HISTORY_APPEND: ${{ github.ref == 'refs/heads/main' && '1' || '0' }}
+          SANITY_OVERRIDE: ${{ inputs.sanity_override && '1' || '' }}
+        run: |
+          DBT_BUILD_FAILED=$( [ -f dbt_build_failed ] && echo 1 || echo 0 ) \
+            uv run --no-sync python dbt/scripts/upload_marts.py --standalone --db dbt/prod.duckdb --target-dir dbt/target
       - name: Upload dbt-sourced tables (DBT_TABLES)
-        # Step 6 of docs/dbt-duckdb-plan.md. Only tables the sync published this run (shadow file present); a broken
-        # or empty mart, a mart failing the sanity gate, or a failed mart/test in dbt/target/run_results.json uploads
-        # the Python rows instead (or all marts if DBT_BUILD_FAILED=1 and run_results.json is missing/unreadable).
+        # Legacy staged-cutover mode: compares against shadow_out/ and falls back to Python rows on any dbt failure.
         # Not continue-on-error: a failed upload must show.
-        if: always() && vars.DBT_TABLES != '' && hashFiles('shadow_out/*.ndjson') != ''
+        if: always() && vars.DBT_STANDALONE != 'true' && vars.DBT_TABLES != '' && hashFiles('shadow_out/*.ndjson') != ''
         env:
           DUNE_API_KEY: ${{ secrets.DUNE_API_KEY }}
           DBT_TABLES: ${{ vars.DBT_TABLES }}

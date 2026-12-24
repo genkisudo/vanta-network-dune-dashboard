@@ -215,16 +215,192 @@ def resolve_build_failures(target_dir, python_only=False, build_failed=False):
     return False, parsed
 
 
+CORE_TABLES = (
+    "taostats_sn8_snapshot", "taostats_sn8_pool_history", "taostats_sn8_alpha_burns",
+    "vanta_payouts", "vanta_payout_totals", "vanta_reserve_outflows",
+    "vanta_buyback_events", "vanta_reserve_snapshot", "treasury_reserve",
+)
+EVAL_TABLES = ("vanta_eval_sales_daily", "vanta_eval_sales_by_size", "vanta_eval_sales_totals")
+
+
+def _read_optional_mart(db, table, mart_failures):
+    if reasons := mart_failures.get(table):
+        msg = "; ".join(reasons)
+        log.warning("%s: dbt failure (%s), leaving table untouched", table, msg)
+        s.write_step_summary(msg, heading=f"{table} skipped (dbt build failure)", table=table)
+        return []
+    try:
+        return read_mart(db, table, s.TABLES[table][1])
+    except Exception as e:
+        log.warning("%s: unreadable mart (%s), leaving table untouched", table, e)
+        s.write_step_summary(str(e), heading=f"{table} skipped (unreadable mart)", table=table)
+        return []
+
+
+def run_standalone(db, target_dir, dry=False, build_failed=False):
+    """Dbt-only pipeline: read gold marts from DuckDB, run sanity/freshness checks against state/last_good.json,
+    upload to Dune, append vanta_daily_history, and update baseline. No shadow_out/ or Python row transforms."""
+    parsed = dbt_mart_failures(target_dir)
+    if parsed is None:
+        if build_failed:
+            msg = f"DBT_BUILD_FAILED=1 and dbt artifacts in {target_dir} are missing/invalid"
+            s.write_step_summary(msg, heading="Sync aborted: dbt build failed", table="all tables")
+            log.error(msg)
+            return 1
+        mart_failures = {}
+    else:
+        mart_failures = parsed
+        for m, reasons in sorted(mart_failures.items()):
+            log.warning("dbt failure for %s: %s", m, "; ".join(reasons))
+
+    if core_bad := [f"{t} ({'; '.join(mart_failures[t])})" for t in CORE_TABLES if t in mart_failures]:
+        msg = "core dbt mart(s) failed: " + "; ".join(core_bad)
+        s.write_step_summary(msg, heading="Sync aborted: core dbt mart failed", table="all tables")
+        log.error(msg)
+        return 1
+
+    try:
+        marts = {t: read_mart(db, t, s.TABLES[t][1]) for t in CORE_TABLES}
+    except Exception as e:
+        s.write_step_summary(str(e), heading="Sync aborted: unreadable core mart", table="all tables")
+        log.error("unreadable core mart: %s", e)
+        return 1
+
+    snap, hist, burns = marts["taostats_sn8_snapshot"], marts["taostats_sn8_pool_history"], marts["taostats_sn8_alpha_burns"]
+    payouts, totals, outflows = marts["vanta_payouts"], marts["vanta_payout_totals"], marts["vanta_reserve_outflows"]
+    buyback, reserve, treasury = marts["vanta_buyback_events"], marts["vanta_reserve_snapshot"], marts["treasury_reserve"]
+
+    if not snap or not hist or not burns or not payouts or not outflows or not reserve or not reserve[0].get("alpha_balance") \
+            or not buyback or not treasury or not treasury[0].get("total_tao") or not totals or not totals[0].get("paid_to_date_usd"):
+        msg = "empty core gold mart(s); refusing to clear Dune tables"
+        s.write_step_summary(msg, heading="Sync aborted: empty core mart", table="all tables")
+        log.error(msg)
+        return 1
+
+    conviction = _read_optional_mart(db, "vanta_conviction_snapshot", mart_failures)
+    conviction_history = _read_optional_mart(db, "vanta_conviction_history", mart_failures)
+    network = _read_optional_mart(db, "vanta_network_snapshot", mart_failures) or None
+    hl_vault = _read_optional_mart(db, "hl_vault_snapshot", mart_failures) or None
+    sn8_verify = _read_optional_mart(db, "vanta_sn8_payout_verification", mart_failures) or None
+    if any(t in mart_failures for t in EVAL_TABLES):
+        bad_eval = "; ".join(f"{t}: {', '.join(mart_failures[t])}" for t in EVAL_TABLES if t in mart_failures)
+        s.write_step_summary(bad_eval, heading="Evaluation sales tables skipped (dbt build failure)", table="vanta_eval_sales_*")
+        eval_sales = None
+    else:
+        edaily = _read_optional_mart(db, "vanta_eval_sales_daily", mart_failures)
+        esize = _read_optional_mart(db, "vanta_eval_sales_by_size", mart_failures)
+        etotals = _read_optional_mart(db, "vanta_eval_sales_totals", mart_failures)
+        eval_sales = (edaily, esize, etotals) if (edaily and etotals) else None
+
+    excluded_payout_rows = sum(1 for r in (sn8_verify or []) if s.payout_excluded(r))
+    override = os.environ.get("SANITY_OVERRIDE") == "1"
+    last = s.load_baseline(alert=not dry)
+    cur = s.baseline_row(snap, hist, burns, payouts, totals, outflows, reserve, buyback, treasury, eval_sales, conviction,
+                         excluded_payout_rows=excluded_payout_rows, conviction_history=conviction_history)
+    if eval_sales and (bad := s.eval_sales_check(eval_sales, last)):
+        log.warning("sanity: %s", "; ".join(bad))
+        if not override:
+            s.write_step_summary("; ".join(bad), heading="Evaluation sales tables skipped (sanity check)", table="vanta_eval_sales_*")
+            eval_sales, cur["eval_net_usd"], cur["eval_sales"] = None, None, None
+    if msg := s.conviction_move(cur, last):
+        log.warning("sanity: %s", msg)
+        if not override:
+            s.write_step_summary(msg + ". Set SANITY_OVERRIDE=1 for one manual run if the change is real.",
+                                 heading="Conviction table skipped (sanity check)", table="vanta_conviction_snapshot")
+            conviction, cur["conviction_alpha"] = [], None
+    if msg := s.conviction_history_check(cur, last):
+        log.warning("sanity: %s", msg)
+        if not override:
+            s.write_step_summary(msg + ". Set SANITY_OVERRIDE=1 for one manual run if the change is real.",
+                                 heading="Conviction history table skipped (sanity check)", table="vanta_conviction_history")
+            conviction_history, cur["conviction_history_rows"] = [], None
+    if bad := s.sanity_check(cur, last):
+        msg = "; ".join(bad)
+        if not override:
+            s.write_step_summary(msg + ". Set SANITY_OVERRIDE=1 for one manual run if the change is real.",
+                                 heading="Sync aborted: sanity check failed", table="all tables")
+            log.error("sanity check failed, refusing to clear Dune tables: %s", msg)
+            return 1
+        log.warning("sanity: SANITY_OVERRIDE=1, continuing despite: %s", msg)
+    if warns := s.freshness_warnings(hist, conviction_history, eval_sales):
+        msg = "; ".join(warns)
+        log.warning("freshness: %s", msg)
+        s.write_step_summary(msg, heading="Stale upstream feed(s)", table="freshness", not_updated=False)
+
+    s._dune_state["dry"] = dry
+    to_upload = [(t, marts[t]) for t in CORE_TABLES]
+    if conviction:
+        to_upload.append(("vanta_conviction_snapshot", conviction))
+    if conviction_history:
+        to_upload.append(("vanta_conviction_history", conviction_history))
+    if network:
+        to_upload.append(("vanta_network_snapshot", network))
+
+    done, failed = [], []
+    for name, rows in to_upload:
+        try:
+            s.replace_table(name, *s.TABLES[name], rows, shadow=False)
+            done.append(name)
+        except Exception as e:
+            log.exception("%s: upload failed", name)
+            summary(f"**{name}**: Dune upload failed ({e}). The table may be empty until the next run.")
+            failed.append(name)
+    if failed:
+        return 1
+
+    if not dry:
+        s.append_history(s.history_row(snap, payouts, totals, reserve, treasury, network, conviction))
+
+    optional_groups = []
+    if hl_vault:
+        optional_groups.append(("Hyperliquid vault", [("hl_vault_snapshot", hl_vault)]))
+    if sn8_verify:
+        optional_groups.append(("SN8 payout verification", [("vanta_sn8_payout_verification", sn8_verify)]))
+    if eval_sales:
+        edaily, esize, etotals = eval_sales
+        optional_groups.append(("Evaluation sales", [("vanta_eval_sales_daily", edaily),
+                                                     ("vanta_eval_sales_by_size", esize),
+                                                     ("vanta_eval_sales_totals", etotals)]))
+    for label, group in optional_groups:
+        for name, rows in group:
+            if not rows:
+                continue
+            try:
+                s.replace_table(name, *s.TABLES[name], rows, shadow=False)
+                done.append(name)
+            except Exception as e:
+                log.warning("%s: upload of %s failed: %s", label, name, e)
+                s.write_step_summary(str(e), heading=f"{label} upload failed", table=name)
+
+    if not dry:
+        s.save_baseline(last, cur)
+    summary("### Tables uploaded from dbt (standalone)\n\n" + "\n".join(f"- `{t}`: mart" for t in done),
+            level=logging.INFO)
+    return 0
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     ap = argparse.ArgumentParser()
     ap.add_argument("--db", required=True)
-    ap.add_argument("--shadow", required=True)
+    ap.add_argument("--shadow", help="shadow_out/ directory (required unless --standalone)")
     ap.add_argument("--target-dir", default=os.environ.get("DBT_TARGET_DIR", "dbt/target"),
                     help="dbt target dir containing run_results.json and manifest.json")
     ap.add_argument("--python-rows", action="store_true", help="force Python rows for every table")
+    ap.add_argument("--standalone", action="store_true",
+                    help="dbt-only mode: run sanity/freshness/history/baseline directly from gold marts (no shadow_out)")
+    ap.add_argument("--no-dune", action="store_true", help="with --standalone: run checks without uploading to Dune")
     args = ap.parse_args()
     s.load_dotenv()
+    if args.standalone:
+        if not args.no_dune and not os.environ.get("DUNE_API_KEY"):
+            log.error("missing env var DUNE_API_KEY")
+            return 2
+        return run_standalone(args.db, args.target_dir, dry=args.no_dune,
+                              build_failed=os.environ.get("DBT_BUILD_FAILED") == "1")
+    if not args.shadow:
+        log.error("--shadow is required unless --standalone is set")
+        return 2
     try:
         tables = s.dbt_tables()
     except ValueError as e:
