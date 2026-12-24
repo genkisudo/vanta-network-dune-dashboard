@@ -36,4 +36,8 @@ jobs:
       - name: dbt build (offline bronze fixtures)
         run: BRONZE_PATH="$GITHUB_WORKSPACE/dbt/fixtures" DBT_TARGET=dev dbt/dbt.sh build
       - name: dbt schema parity (gold marts vs sync_dune.TABLES)
-        run: uv run --no-sync python dbt/scripts/check_schemas.py --db dbt/dev.duckdb
+        run: uv run --no-sync python dbt/scripts/check_schemas.py --db dbt/dev.duckdb --write-hashes /tmp/gold_hashes.json
+      - name: dbt build idempotency check (second build matches first)
+        run: |
+          BRONZE_PATH="$GITHUB_WORKSPACE/dbt/fixtures" DBT_TARGET=dev dbt/dbt.sh build
+          uv run --no-sync python dbt/scripts/check_schemas.py --db dbt/dev.duckdb --compare-hashes /tmp/gold_hashes.json

@@ -6,7 +6,7 @@ Also verifies dbt/scripts/shadow_compare.py lists every table in sync_dune.TABLE
 Usage (repo root):
     uv run python dbt/scripts/check_schemas.py --db dbt/dev.duckdb
 """
-import argparse, os, sys
+import argparse, hashlib, json, os, sys
 import duckdb
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
@@ -50,6 +50,20 @@ def check_db(db_path, tables=None):
     return errors
 
 
+def mart_hashes(db_path, tables=None):
+    """Deterministic SHA-256 content hash per gold mart (row-order-independent) for idempotency checks."""
+    tables = s.TABLES if tables is None else tables
+    hashes = {}
+    con = duckdb.connect(db_path, read_only=True)
+    try:
+        for name in sorted(tables):
+            rows = sorted(json.dumps([repr(v) for v in r]) for r in con.execute(f'select * from gold."{name}"').fetchall())
+            hashes[name] = hashlib.sha256("\n".join(rows).encode()).hexdigest()
+    finally:
+        con.close()
+    return hashes
+
+
 def check_shadow_list(tables=None, shadow_tables=None):
     """Ensure shadow_compare.TABLES covers the exact same tables as sync_dune.TABLES."""
     tables = s.TABLES if tables is None else tables
@@ -64,8 +78,21 @@ def check_shadow_list(tables=None, shadow_tables=None):
 def main():
     p = argparse.ArgumentParser(description="Verify dbt gold mart schemas match sync_dune.TABLES.")
     p.add_argument("--db", default="dbt/dev.duckdb", help="Path to DuckDB database built by dbt")
+    p.add_argument("--write-hashes", help="Write per-mart content SHA-256 hashes to JSON for idempotency checks")
+    p.add_argument("--compare-hashes", help="Verify current gold mart hashes match a previously saved JSON file")
     args = p.parse_args()
     errors = check_shadow_list() + check_db(args.db)
+    if not errors and (args.write_hashes or args.compare_hashes):
+        cur = mart_hashes(args.db)
+        if args.write_hashes:
+            with open(args.write_hashes, "w", encoding="utf-8") as f:
+                json.dump(cur, f, indent=2, sort_keys=True)
+        if args.compare_hashes:
+            with open(args.compare_hashes, encoding="utf-8") as f:
+                prev = json.load(f)
+            for name in sorted(set(cur) | set(prev)):
+                if cur.get(name) != prev.get(name):
+                    errors.append(f"{name}: non-idempotent rebuild (hash {prev.get(name)} -> {cur.get(name)})")
     if errors:
         for e in errors:
             print(f"SCHEMA PARITY FAIL: {e}", file=sys.stderr)
