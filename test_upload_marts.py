@@ -293,5 +293,59 @@ class SchemaParity(unittest.TestCase):
             self.assertNotEqual(cs.mart_hashes(db, tables=tables), h1)
 
 
+class StandalonePipeline(unittest.TestCase):
+    def test_aborts_before_dune_when_core_mart_failed_in_dbt(self):
+        with tempfile.TemporaryDirectory() as d:
+            manifest = {"nodes": {"model.vanta.vanta_payouts": {"name": "vanta_payouts"}}}
+            run_results = {"results": [{"unique_id": "model.vanta.vanta_payouts", "status": "error"}]}
+            with open(os.path.join(d, "manifest.json"), "w", encoding="utf-8") as f:
+                json.dump(manifest, f)
+            with open(os.path.join(d, "run_results.json"), "w", encoding="utf-8") as f:
+                json.dump(run_results, f)
+            with mock.patch.object(s, "replace_table") as rep, \
+                    mock.patch.object(s, "write_step_summary") as ws:
+                rc = um.run_standalone(os.path.join(d, "missing.duckdb"), d, dry=True, build_failed=True)
+            self.assertEqual(rc, 1)
+            rep.assert_not_called()
+            ws.assert_called_once()
+
+    def test_aborts_before_dune_when_artifacts_missing_on_build_failure(self):
+        with tempfile.TemporaryDirectory() as d:
+            with mock.patch.object(s, "replace_table") as rep, \
+                    mock.patch.object(s, "write_step_summary") as ws:
+                rc = um.run_standalone(os.path.join(d, "missing.duckdb"), d, dry=True, build_failed=True)
+            self.assertEqual(rc, 1)
+            rep.assert_not_called()
+            ws.assert_called_once()
+
+    def test_real_duckdb_standalone_dry_run_and_sanity_abort(self):
+        db = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dbt", "dev.duckdb")
+        if not os.path.exists(db):
+            self.skipTest("dbt/dev.duckdb not built yet")
+        with tempfile.TemporaryDirectory() as d:
+            # Clean dry run against real fixture-built gold marts (no baseline yet)
+            with mock.patch.object(s, "BASELINE", os.path.join(d, "last_good.json")), \
+                    mock.patch.object(s, "replace_table") as rep, \
+                    mock.patch.object(s, "append_history") as hist, \
+                    mock.patch.object(s, "save_baseline") as base, \
+                    mock.patch.object(s, "write_step_summary"):
+                rc = um.run_standalone(db, d, dry=True, build_failed=False)
+            self.assertEqual(rc, 0)
+            self.assertGreaterEqual(rep.call_count, len(um.CORE_TABLES))
+            hist.assert_not_called()
+            base.assert_not_called()
+
+            # Baseline with a much higher payout count -> sanity check aborts before touching Dune
+            with open(os.path.join(d, "last_good.json"), "w", encoding="utf-8") as f:
+                json.dump({"payout_rows": 999999, "onchain_paid_usd": 1e9}, f)
+            with mock.patch.object(s, "BASELINE", os.path.join(d, "last_good.json")), \
+                    mock.patch.object(s, "replace_table") as rep, \
+                    mock.patch.object(s, "write_step_summary") as ws:
+                rc = um.run_standalone(db, d, dry=False, build_failed=False)
+            self.assertEqual(rc, 1)
+            rep.assert_not_called()
+            ws.assert_called()
+
+
 if __name__ == "__main__":
     unittest.main()
