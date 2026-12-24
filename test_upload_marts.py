@@ -292,6 +292,20 @@ class SchemaParity(unittest.TestCase):
             con.close()
             self.assertNotEqual(cs.mart_hashes(db, tables=tables), h1)
 
+    def test_dbt_project_vars_match_sync_dune_constants(self):
+        import yaml
+        proj_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dbt", "dbt_project.yml")
+        with open(proj_path, encoding="utf-8") as f:
+            dbt_vars = yaml.safe_load(f)["vars"]
+        self.assertEqual(dbt_vars["netuid"], s.NETUID)
+        self.assertEqual(dbt_vars["max_validator_lag_h"], s.MAX_VALIDATOR_LAG_H)
+        self.assertEqual(dbt_vars["payouts_since"], s.PAYOUTS_SINCE)
+        self.assertEqual(set(dbt_vars["excluded_payout_subaccounts"]), set(s.EXCLUDED_PAYOUT_SUBACCOUNTS))
+        self.assertEqual(dbt_vars["reserve"], s.RESERVE)
+        self.assertEqual(dbt_vars["buyback"], s.BUYBACK)
+        self.assertEqual(dbt_vars["treasury"], s.TREASURY)
+        self.assertEqual(set(dbt_vars["internal_wallets"]), set(s.INTERNAL))
+
 
 class StandalonePipeline(unittest.TestCase):
     def test_aborts_before_dune_when_core_mart_failed_in_dbt(self):
