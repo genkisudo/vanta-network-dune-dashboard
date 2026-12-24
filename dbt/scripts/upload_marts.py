@@ -34,7 +34,7 @@ def read_mart(db, table, schema):
     try:
         cols = [c["name"] for c in schema]
         cur = con.execute(f'select {", ".join(chr(34) + c + chr(34) for c in cols)} from gold.{table}')
-        return [{c: to_json(v) for c, v in zip(cols, r)} for r in cur.fetchall()]
+        return [{c: to_json(v) for c, v in zip(cols, r, strict=True)} for r in cur.fetchall()]
     finally:
         con.close()
 

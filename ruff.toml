@@ -1,6 +1,6 @@
-# Errors only, no style rules: F = pyflakes (undefined names, unused imports/variables, ...),
-# E9 = syntax errors. Run locally with `ruff check .`; CI runs the same (.github/workflows/ci.yml).
+# Errors and bug-prone patterns only, no style rules: F = pyflakes, E9 = syntax errors,
+# B = flake8-bugbear. Run locally with `ruff check .`; CI runs the same (.github/workflows/ci.yml).
 extend-exclude = ["dbt/target", "dbt/dbt_packages", "dbt/logs", "dbt/fixtures", "dbt/data", "scratch", "raw_out", "history_out"]
 
 [lint]
-select = ["F", "E9"]
+select = ["F", "E9", "B"]
