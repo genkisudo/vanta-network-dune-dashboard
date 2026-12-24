@@ -73,7 +73,7 @@ flowchart LR
 | Vault hotkey moves | 1,104 `validator_swap` events (stake moved between its own hotkeys, net zero) | Same stake-events call, `validator_swap=true` |
 | Contract address holds no SN8 alpha | `5Dtfjzq7…` (created 2025-08-12): 0 free TAO, no alpha, 0 SN8 stake events | Taostats `/v1/accounts/5Dtfjzq7…`, `/v1/subnets/stake-events?coldkey=5Dtfjzq7…&netuid=8` |
 | Taostats `registration_collateral` flag | `false` on all 3,917 vault events and 810 reserve/buyback events, so Taostats doesn't label these as collateral | Field on every stake event |
-| Conviction lock is separate | 990,000 α on the owner wallet `5F6tnxzA…`, perpetual, not fed by buybacks, not burned | Dune `vanta_conviction_snapshot`; `conviction-lock.md` |
+| Conviction lock is separate | 990,000 α on the owner wallet `5F6tnxzA…`, perpetual, not fed by buybacks, not burned | Dune `vanta_conviction_snapshot`; `docs/conviction-lock.md` |
 
 Buyback and burn rows come from the latest local `--no-dune` run (2026-12-09, `shadow_out/` and `raw_out/`, the same rows the sync uploads). The vault events and the contract address were read live from Taostats on 2026-12-11 (22 calls).
 

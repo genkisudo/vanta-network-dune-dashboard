@@ -8,17 +8,17 @@ The live number is on the Dune dashboard as `vanta_conviction_snapshot` (tile "L
 
 ## 1. Definition, in the indexed source's words
 
-Taostats concept page, linked from `/Users/genkisudo/Documents/vanta_grok_dune/llms.txt` line 638 (`https://taostats.io/docs/concepts/chain-runtime/conviction-v2.md`, last reviewed 2026-10-28):
+Taostats concept page (`https://taostats.io/docs/concepts/chain-runtime/conviction-v2.md`, last reviewed 2026-10-28):
 
 > Conviction measures how long alpha has been locked to a hotkey. It decides who can take over a subnet after its first year.
 
 > When you lock alpha to a hotkey on a subnet, the lock builds conviction: a score that grows the longer the alpha stays locked.
 
-Local OpenAPI, `/Users/genkisudo/Documents/vanta_grok_dune/openapi.json`, schema `ConvictionResponse`:
+Taostats OpenAPI (`ConvictionResponse` schema):
 
 > One conviction-lock row. `amount_locked` / `amount_tao` / `conviction` are `u64` base units rendered as strings.
 
-The only Vanta-specific sentence is in the OnchainProps post `/Users/genkisudo/Documents/onchainprops/posts/what-is-vanta-trading.md` (updated 2026-12-02). The post says the figures come from CEO Arrash Yasavolian, not from a query:
+An earlier third-party summary (updated 2026-12-02) cited a blog figure attributed to CEO Arrash Yasavolian rather than a live chain query:
 
 > Vanta Trading has locked its share of miner emissions in conviction: about 40,000 alpha, worth roughly $300,000 at the time (transaction on Taostats). It keeps only what it needs to pay traders and cover operations.
 
@@ -26,8 +26,8 @@ The only Vanta-specific sentence is in the OnchainProps post `/Users/genkisudo/D
 
 | What | Where |
 |---|---|
-| Field schema | `/Users/genkisudo/Documents/vanta_grok_dune/openapi.json` (`Taostats API` 0.1.0). Paths `GET /v1/subnets/conviction` ("current conviction-lock snapshot") and `GET /v1/subnets/conviction/history` ("conviction data over time"). |
-| Live URL, documented by that spec and by `llms.txt` | `https://api.taostats.io/v1/subnets/conviction` and `https://api.taostats.io/v1/subnets/conviction/history`. Query filters: `coldkey`, `hotkey`, `netuid`, block or timestamp range on history. Default order is `amount_locked` desc. Requires a Taostats API key. Not called from this machine's sync. |
+| Field schema | Taostats OpenAPI 0.1.0 (`GET /v1/subnets/conviction` and `GET /v1/subnets/conviction/history`). |
+| Live URL | `https://api.taostats.io/v1/subnets/conviction` and `https://api.taostats.io/v1/subnets/conviction/history`. Query filters: `coldkey`, `hotkey`, `netuid`, block or timestamp range on history. Default order is `amount_locked` desc. Requires a Taostats API key. |
 | Formula | `https://taostats.io/docs/concepts/chain-runtime/conviction-v2.md` |
 | Pipeline | `sync_dune.py` `fetch_conviction()` calls `GET /v1/subnets/conviction?netuid=8` and uploads the owner-wallet row to `vanta_conviction_snapshot`. USD uses the TAO price already fetched for the treasury. |
 
@@ -68,8 +68,6 @@ The synced total is one row: the owner wallet's current lock (`vanta_conviction_
 
 The blog claim (about 40,000 alpha, roughly $300,000, plus "buybacks covered 76% of miner emissions for the month") has no date window, wallet, or formula. Post file date is 2026-10-31, updated 2026-12-02. It does not match the 990,000 alpha owner lock read on 2026-12-06.
 
-## Where this was checked
+## Related dashboard metrics
 
-`vanta_grok_dune` (SQL, `dashboard.json`, `sync_dune.py`, `docs/metrics.md`, dbt, `openapi.json`, `llms.txt`), `vanta_defillama`, `vanta` / `vanta-network` (position locks there are thread locks, not this), `sn-8`, `sn8-data`, `defillama_index` Vanta notes, `onchainprops` posts.
-
-Closest live dashboard metrics: SN8 alpha in the reserve wallet, buyback received/deployed (`dune/buyback.sql`, query 9171038), and registration burns (`/v1/subnets/burns`). Those are stake and burn flows, not conviction.
+SN8 alpha in the reserve wallet (`vanta_reserve_snapshot`), buyback received/deployed (`dune/buyback.sql`, query 9171038), and registration burns (`/v1/subnets/burns`, `taostats_sn8_alpha_burns`). Those are stake and burn flows, not conviction.
