@@ -56,6 +56,8 @@ def paged(path, params, *, fetch_fn, max_pages=100):
         j = fetch_fn(path, dict(params, page=page, limit=200))
         rows += j.get("data", [])
         nxt = (j.get("pagination") or {}).get("next_page")
-        if not nxt or page >= max_pages:
+        if not nxt:
             return rows
+        if page >= max_pages:
+            raise RuntimeError(f"Taostats {path}: pagination truncated at max_pages={max_pages} (next_page={nxt})")
         page = nxt

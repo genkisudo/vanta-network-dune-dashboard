@@ -16,7 +16,7 @@ MAX_429_RETRIES = 4
 
 
 def dune_request(method, path, *, last_dune, base_url=DUNE, gap=DUNE_GAP, max_429_retries=MAX_429_RETRIES, **kw):
-    h = kw.pop("headers", {})
+    h = dict(kw.pop("headers", None) or {})
     h["X-DUNE-API-KEY"] = os.environ["DUNE_API_KEY"]
     for attempt in range(max_429_retries + 1):
         wait = gap - (time.time() - last_dune[0])
