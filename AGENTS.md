@@ -26,13 +26,15 @@ Dependencies are managed with **uv** (`pyproject.toml`, `uv.lock`, `.python-vers
 ```bash
 uv sync                                                                # install all groups (sync + dbt + dev)
 uv run python sync_dune.py                                             # incremental burns + full refresh of other tables
+uv run python sync_dune.py --extract-only                              # fetch + raw_out/ + state caches only (used with DBT_STANDALONE=true)
 uv run python sync_dune.py --full                                      # backfill burns + force re-upload unchanged tables
 uv run python sync_dune.py --no-dune                                   # fetch + checks + shadow_out/ only (0 Dune calls)
-uv run python -m unittest -v test_sync_dune test_publish test_upload_marts  # offline tests (<1 s)
-uv run ruff check .                                                    # lint (errors only: F, E9 in ruff.toml)
+uv run python -m unittest -v test_sync_dune test_publish test_upload_marts  # offline tests (<2 s)
+uv run ruff check .                                                    # lint (F, E9, B in ruff.toml)
 uv run python dune/publish.py --dry-run --viz --dashboard              # verify dashboard publish plan (0 Dune calls)
-BRONZE_PATH="$PWD/dbt/fixtures" DBT_TARGET=dev dbt/dbt.sh build        # offline dbt build + 147 tests
+BRONZE_PATH="$PWD/dbt/fixtures" DBT_TARGET=dev dbt/dbt.sh build        # offline dbt build + data & unit tests
 uv run python dbt/scripts/check_schemas.py --db dbt/dev.duckdb         # gold-mart vs sync_dune.TABLES parity
+uv run python dbt/scripts/upload_marts.py --standalone --no-dune --db dbt/dev.duckdb --target-dir dbt/target
 ```
 Optional env: `DUNE_NAMESPACE` (default `blockchain_explorators`), `DUNE_PRIVATE` (`0`). Exit codes: `0` ok, `1` failed, `2` missing env var.
 
@@ -67,10 +69,10 @@ Every table except `vanta_daily_history` is **fully replaced** (create-if-missin
   - Rebuild `vanta_daily_history` after schema change or bad row:
     `gcloud storage cp -r "gs://$GCS_BUCKET/vanta/daily" ./scratch/history && uv run python sync_dune.py --rebuild-history scratch/history`
   - Note: Dune cannot alter columns on existing upload tables. Schema changes require deleting the upload table once (`DELETE /v1/uploads/blockchain_explorators/<table>`) so the next sync recreates it.
-- **dbt (`dbt/`):** 18 silver `stg_*` models + 17/17 gold marts (all with `contract.enforced: true`, `check_schemas.py` parity, and 147 dbt data tests). Repo variable `DBT_TABLES` is set to all 17 tables (as of 2026-12-16). `upload_marts.py` runs `sanity_check()` against this run's Python rows and inspects `dbt/target/run_results.json`; any failed mart/test/gate falls back to Python rows per table and alerts. Revert any table via `gh variable set DBT_TABLES` or `gh variable delete DBT_TABLES`.
+- **dbt (`dbt/`):** 18 silver `stg_*` models + 20 gold marts (17 Dune-backed + 3 local analytical; all 20 with `contract.enforced: true`, `check_schemas.py` parity, 150 data tests, and 4 native dbt unit tests). Repo variable `DBT_STANDALONE=true` runs `sync_dune.py --extract-only` → `dbt build` → `upload_marts.py --standalone` (sanity/freshness/uploads/history/baseline directly from gold marts; revertible to legacy shadow+fallback mode via `gh variable delete DBT_STANDALONE`).
 - **Scheduling & CI:**
   - `.github/workflows/sync.yml`: primary trigger is GCP Cloud Scheduler (`45 6 * * *` UTC, fine-grained PAT in `Authorization` header — renew before expiry). Backup GitHub cron (`45 6 * * *`) is skipped by `guard` if a `sync.yml` run succeeded in the last 22 hours; if the backup cron does run, it writes a warning to `alerts.md`.
-  - `.github/workflows/ci.yml`: offline PR + `main` checks (`ruff`, `unittest`, `publish.py --dry-run`, `dbt build` on fixtures, `check_schemas.py`).
+  - `.github/workflows/ci.yml`: offline PR + `main` checks (`ruff`, `unittest`, `publish.py --dry-run`, two-pass `dbt build` idempotency check, `check_schemas.py`, and `upload_marts.py --standalone --no-dune`).
 
 ## Dashboard (`dune/`)
 - `dune/*.sql` holds one saved query per file; `dune/ids.json` stores query/viz/tile IDs (never delete); `dune/dashboard.json` is the layout + text widget source of truth.

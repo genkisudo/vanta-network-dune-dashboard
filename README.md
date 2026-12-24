@@ -75,7 +75,7 @@ There are five sources. **Taostats** is a Bittensor block explorer API: it cover
 
 Keys: Taostats needs `TAOSTATS_API_KEY`, the validator API needs `VALIDATOR_API_KEY`, and Vanta's `verify.json` / `payouts.csv` / `api/transparency` and Hyperliquid need none.
 
-## Raw data and dbt (live in CI, staged cutover)
+## Raw data and dbt (live in CI)
 
 Each daily run on `main` also saves every API response it fetched, untouched, to Cloud Storage
 (`gs://<GCS_BUCKET>/vanta/raw/YYYY/MM/DD/<run>/`), plus copies of incremental caches (`vanta/seed/`) and the
@@ -83,11 +83,9 @@ daily history row (`vanta/daily/`). This costs no extra API or Dune calls. Raw f
 overwritten, so any table can be rebuilt from them.
 
 A **dbt Core + DuckDB** project in [`dbt/`](dbt/README.md) builds on these files in medallion layers: bronze (raw files)
-→ silver (`stg_*`, cleaned and typed) → gold (one mart per Dune table). In CI ([`.github/workflows/sync.yml`](.github/workflows/sync.yml)),
-every daily run builds all 17 gold marts from that run's `raw_out/`, compares them row by row against the Python output
-(`dbt/scripts/shadow_compare.py`), and uploads all tables listed in the `DBT_TABLES` repo variable via
-`dbt/scripts/upload_marts.py` (with per-mart sanity gating and automatic fallback to Python rows on any failure).
-PR CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `dbt build` offline against `dbt/fixtures/` and verifies gold mart schemas match `sync_dune.TABLES` (`dbt/scripts/check_schemas.py`).
+→ silver (`stg_*`, cleaned and typed) → gold (one mart per Dune table, all with enforced contracts). In CI ([`.github/workflows/sync.yml`](.github/workflows/sync.yml)),
+with `DBT_STANDALONE=true`, `sync_dune.py --extract-only` lands raw files and caches, `dbt build` materializes and tests all gold marts, and `dbt/scripts/upload_marts.py --standalone` runs sanity/freshness checks, uploads to Dune, appends `vanta_daily_history`, and updates the baseline directly from DuckDB (revertible to the legacy shadow+fallback path via `DBT_STANDALONE`).
+PR CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `ruff` (`F, E9, B`), offline unit tests, two consecutive `dbt build` runs against `dbt/fixtures/` to verify idempotency, schema parity (`dbt/scripts/check_schemas.py`), and a standalone `--no-dune` dry run.
 Architecture, rules, and cutover history: [docs/dbt-duckdb-plan.md](docs/dbt-duckdb-plan.md).
 
 ## Quick start

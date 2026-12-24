@@ -147,10 +147,19 @@ models:
 
   - name: kpis_payouts
     description: On-chain payout KPIs (the part of dune/kpis.sql that needs no Base data), 1 row. Exact median.
+    config: {contract: {enforced: true}}
     data_tests:
       - row_count_between: {arguments: {min: 1, max: 1}}
     columns:
-      - {name: payouts, data_tests: [positive]}
+      - {name: payouts, data_type: bigint, data_tests: [not_null, positive]}
+      - {name: subaccounts_paid, data_type: bigint, data_tests: [not_null]}
+      - {name: total_usd, data_type: double, data_tests: [not_null]}
+      - {name: avg_usd, data_type: double}
+      - {name: median_usd, data_type: double}
+      - {name: largest_usd, data_type: double}
+      - {name: last_30d_usd, data_type: double}
+      - {name: first_payout, data_type: timestamp}
+      - {name: last_payout, data_type: timestamp}
 
   - name: taostats_sn8_snapshot
     description: Latest SN8 pool state + 24h market aggregates, 1 row (mirrors fetch_snapshot).
