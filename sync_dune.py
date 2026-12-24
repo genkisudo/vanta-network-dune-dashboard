@@ -35,7 +35,7 @@ import requests
 from vanta_sync import dune as _dune_mod
 from vanta_sync import taostats as _taostats_mod
 from vanta_sync.storage import (
-    append_step_summary, load_dotenv_file, raw_run_name, write_json_atomic,  # noqa: F401
+    append_step_summary, load_dotenv_file, raw_run_name, save_raw_response, write_json_atomic,  # noqa: F401
 )
 from vanta_sync.transforms import (
     build_history_row, build_sn8_verification, compute_funded_traders, compute_network_snapshot,
@@ -118,7 +118,7 @@ _raw_lock = threading.Lock()   # two fetch threads (Taostats + other APIs) save 
 
 
 def raw_save(source, url, params, body):
-    return _taostats_mod.raw_save(source, url, params, body, raw_state=_raw, raw_lock=_raw_lock, raw_skip=RAW_SKIP)
+    return save_raw_response(_raw, _raw_lock, RAW_SKIP, log, source, url, params, body)
 
 
 def taostats(path, params):

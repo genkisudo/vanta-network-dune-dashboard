@@ -6,6 +6,8 @@ import os
 import time
 import requests
 
+from vanta_sync.storage import write_json_atomic
+
 log = logging.getLogger("sn8sync")
 
 DUNE = "https://api.dune.com/api/v1"
@@ -53,11 +55,7 @@ def load_state(state, path):
 
 
 def save_state(state, path):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(state["tables"], f, indent=1, sort_keys=True)
-    os.replace(tmp, path)
+    write_json_atomic(path, state["tables"], indent=1, sort_keys=True)
 
 
 def write_shadow(shadow_out, name, body):
