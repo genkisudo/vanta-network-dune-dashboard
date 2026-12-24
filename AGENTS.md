@@ -6,7 +6,7 @@ Historical run logs, probe details, and backlog live in `docs/project-notes.md`.
 ## Goal & Architecture
 Track **Vanta Trading payouts** (Vanta's public ledger), **evaluation sales** (self-reported, `/api/transparency`), **Hyperliquid vault**, **validator network stats**, and **Bittensor SN8** market/reserve/treasury/buyback/conviction/burn data (Taostats `/v1` API, since Dune doesn't index Bittensor) on a public Dune dashboard:
 - Dashboard: https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve (id `223302`)
-- Repo: `genkisudo/vanta-network-dune-dashboard` (private)
+- Repo: `genkisudo/vanta-network-dune-dashboard` (public)
 - Pipeline: `sync_dune.py` fetches APIs, lands raw gzipped responses, runs sanity checks, writes `shadow_out/*.ndjson` + `history_out/*.json`. In CI, `dbt` (Core 1.12 + DuckDB) builds all 17 gold marts from the raw landing, compares them with `shadow_out/`, and `dbt/scripts/upload_marts.py` uploads all 17 tables (`DBT_TABLES`) to Dune (falling back to Python rows per table on any dbt error/gate failure).
 
 ## Hard Rules & Constraints
@@ -63,13 +63,13 @@ Every table except `vanta_daily_history` is **fully replaced** (create-if-missin
 - **Upload optimization:** `state/dune_tables.json` stores a sha256 per table (namespace, description, schema, NDJSON). Unchanged tables skip upload (0 calls); known tables skip `create` (clear + insert = 2 calls; 404 on clear recreates). Hash is dropped immediately on clear. If a table is cleared manually on dune.com, delete `state/dune_tables.json` or run `--full`. Insert verifies `rows_written`.
 - **Sanity checks (`sanity_check()`):** run before any Dune clear against `state/last_good.json`. Aborts (exit 1, Dune untouched) if on-chain payout rows/`traders_paid` drop, on-chain/all-rails USD drops >\$1, burns/outflows/buyback/pool-history drop >1%, reserve/treasury/price move >±60%, CSV vs `verifiable_rewards` differs >5%, or on-chain USD > all-rails USD. Override once after a real large move: `gh workflow run sync.yml --ref main -f sanity_override=true` (sets `SANITY_OVERRIDE=1`; never set in workflow env).
 - **Alerts:** `write_step_summary()` notes (skips, aborts, shadow mismatch, dbt fallback, or backup cron running) append to `ALERTS_FILE` (`alerts.md`). The workflow's last step opens or comments on the open **"Sync alert"** GitHub issue.
-- **Daily history & GCS:** GCP project `vanta-dune-history` (`467672423561`), bucket `gs://vanta-dune-history-raw` (`europe-west1`, private, versioned). Keyless WIF auth on `refs/heads/main` only (`vanta-sync@vanta-dune-history.iam.gserviceaccount.com`, create/read only, `--no-clobber`). Stores `vanta/daily/YYYY/MM/<ts>.json`, `vanta/raw/YYYY/MM/DD/<run>/`, and `vanta/seed/YYYY/MM/DD/{sn8_burns,sn8_payout_txs}_<run>.json.gz`.
+- **Daily history & GCS:** private, versioned GCS bucket (`vars.GCS_BUCKET`). Keyless Workload Identity Federation auth on `refs/heads/main` only (`vars.GCP_WIF_PROVIDER`, `vars.GCP_SA_EMAIL`; create/read-only service account, `--no-clobber`). Stores `vanta/daily/YYYY/MM/<ts>.json`, `vanta/raw/YYYY/MM/DD/<run>/`, and `vanta/seed/YYYY/MM/DD/{sn8_burns,sn8_payout_txs}_<run>.json.gz`.
   - Rebuild `vanta_daily_history` after schema change or bad row:
-    `gcloud storage cp -r gs://vanta-dune-history-raw/vanta/daily ./scratch/history && uv run python sync_dune.py --rebuild-history scratch/history`
+    `gcloud storage cp -r "gs://$GCS_BUCKET/vanta/daily" ./scratch/history && uv run python sync_dune.py --rebuild-history scratch/history`
   - Note: Dune cannot alter columns on existing upload tables. Schema changes require deleting the upload table once (`DELETE /v1/uploads/blockchain_explorators/<table>`) so the next sync recreates it.
 - **dbt (`dbt/`):** 18 silver `stg_*` models + 17/17 gold marts (all with `contract.enforced: true`, `check_schemas.py` parity, and 147 dbt data tests). Repo variable `DBT_TABLES` is set to all 17 tables (as of 2026-12-16). `upload_marts.py` runs `sanity_check()` against this run's Python rows and inspects `dbt/target/run_results.json`; any failed mart/test/gate falls back to Python rows per table and alerts. Revert any table via `gh variable set DBT_TABLES` or `gh variable delete DBT_TABLES`.
 - **Scheduling & CI:**
-  - `.github/workflows/sync.yml`: primary trigger is GCP Cloud Scheduler `vanta-sync-daily` (`europe-west1`, `45 6 * * *` UTC, fine-grained PAT in `Authorization` header — renew before expiry). Backup GitHub cron (`45 6 * * *`) is skipped by `guard` if a `sync.yml` run succeeded in the last 22 hours; if the backup cron does run, it writes a warning to `alerts.md`.
+  - `.github/workflows/sync.yml`: primary trigger is GCP Cloud Scheduler (`45 6 * * *` UTC, fine-grained PAT in `Authorization` header — renew before expiry). Backup GitHub cron (`45 6 * * *`) is skipped by `guard` if a `sync.yml` run succeeded in the last 22 hours; if the backup cron does run, it writes a warning to `alerts.md`.
   - `.github/workflows/ci.yml`: offline PR + `main` checks (`ruff`, `unittest`, `publish.py --dry-run`, `dbt build` on fixtures, `check_schemas.py`).
 
 ## Dashboard (`dune/`)

@@ -20,7 +20,7 @@ flowchart LR
   D --> Q[dune/*.sql saved queries]
   Q --> DB[Dune dashboard]
   P[dune/publish.py] -.creates / updates.-> Q
-  S -->|raw API responses,<br/>seeds, history row| G[(Cloud Storage<br/>vanta-dune-history-raw)]
+  S -->|raw API responses,<br/>seeds, history row| G[(Cloud Storage<br/>GCS_BUCKET)]
 ```
 
 17 fully-replaced tables plus 1 append-only history table (**18 tables total**):
@@ -78,30 +78,30 @@ Keys: Taostats needs `TAOSTATS_API_KEY`, the validator API needs `VALIDATOR_API_
 ## Raw data and dbt (live in CI, staged cutover)
 
 Each daily run on `main` also saves every API response it fetched, untouched, to Cloud Storage
-(`gs://vanta-dune-history-raw/vanta/raw/YYYY/MM/DD/<run>/`), plus copies of incremental caches (`vanta/seed/`) and the
+(`gs://<GCS_BUCKET>/vanta/raw/YYYY/MM/DD/<run>/`), plus copies of incremental caches (`vanta/seed/`) and the
 daily history row (`vanta/daily/`). This costs no extra API or Dune calls. Raw files are only ever added, never
 overwritten, so any table can be rebuilt from them.
 
 A **dbt Core + DuckDB** project in [`dbt/`](dbt/README.md) builds on these files in medallion layers: bronze (raw files)
 → silver (`stg_*`, cleaned and typed) → gold (one mart per Dune table). In CI ([`.github/workflows/sync.yml`](.github/workflows/sync.yml)),
-every daily run builds the gold marts from that run's `raw_out/`, compares them row by row against the Python output
-(`dbt/scripts/shadow_compare.py`), and uploads any tables listed in the `DBT_TABLES` repo variable via
+every daily run builds all 17 gold marts from that run's `raw_out/`, compares them row by row against the Python output
+(`dbt/scripts/shadow_compare.py`), and uploads all tables listed in the `DBT_TABLES` repo variable via
 `dbt/scripts/upload_marts.py` (with per-mart sanity gating and automatic fallback to Python rows on any failure).
 PR CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) runs `dbt build` offline against `dbt/fixtures/` and verifies gold mart schemas match `sync_dune.TABLES` (`dbt/scripts/check_schemas.py`).
-Plan, rules and cutover status: [docs/dbt-duckdb-plan.md](docs/dbt-duckdb-plan.md).
+Architecture, rules, and cutover history: [docs/dbt-duckdb-plan.md](docs/dbt-duckdb-plan.md).
 
 ## Quick start
 
 ```bash
-uv sync                         # .venv with Python 3.12 + every locked dependency (uv.lock): sync, dbt, ruff
-printf 'TAOSTATS_API_KEY=...\nDUNE_API_KEY=...\nVALIDATOR_API_KEY=...\n' > .env   # fill in your keys (validator key optional)
+uv sync                                    # .venv with Python 3.12 + locked dependencies (uv.lock): sync, dbt, ruff
+cp .env.example .env                       # fill in TAOSTATS_API_KEY, DUNE_API_KEY (VALIDATOR_API_KEY optional)
 uv run python -m unittest -v test_sync_dune test_publish test_upload_marts   # offline tests
-uv run python sync_dune.py --no-dune   # full run without touching Dune
-uv run python sync_dune.py      # sync (about 3 min; Taostats free tier allows ~5 calls/min)
-uv run python dune/publish.py --dry-run   # preview dashboard query updates (no API calls)
+uv run python sync_dune.py --no-dune       # full run without touching Dune
+uv run python sync_dune.py                 # live sync (~3 min; Taostats free tier allows ~5 calls/min)
+uv run python dune/publish.py --dry-run    # preview dashboard query updates (0 API calls)
 
-# dbt (local only; dbt Core, never dbt Fusion): see dbt/README.md
-dbt/scripts/pull_bronze.sh && dbt/dbt.sh build
+# dbt (offline against fixtures, or pull bronze from GCS): see dbt/README.md
+BRONZE_PATH="$PWD/dbt/fixtures" DBT_TARGET=dev dbt/dbt.sh build
 ```
 
 > A sync overwrites live public Dune tables. `.env` is git-ignored, so never commit keys.
@@ -173,12 +173,9 @@ flowchart LR
 
 **When to switch:** stay on the current GitHub Actions setup while Dune is the only consumer. Move to GCP once a second consumer (website or BI) or a third data source is added, and adopt Composer or Dagster only when there are more than about 5 sources or the dependencies get complex.
 
-## Next steps (small changes, high impact)
+## Roadmap
 
-1. **Chart the daily history.** Done: `vanta_daily_history` gets one row per daily run since 2026-11-24 (also in Cloud Storage). Still open: put `dune/history.sql` on the dashboard ("traders / volume / reserve over time") once a few days of rows exist.
-2. **Make skipped data easier to notice.** Done 2026-11-28: a failed run or any skipped table, sanity abort or shadow mismatch opens or comments on a "Sync alert" GitHub issue (GitHub mails you). A "data as of" tile on the dashboard was considered and dropped (2026-11-29).
-3. **Add a monthly payouts bar chart.** The headline counters (total paid, reserve, traders) are already on the dashboard (PR #10). A monthly bar chart from `vanta_payouts` is still open. It's a few `publish.py` calls with no new data.
-4. ~~**Pin dependencies.**~~ Done 2026-11-28: uv with `pyproject.toml` + `uv.lock` (every package, incl. dbt and ruff, at an exact version; CI uses `uv sync --locked`).
-5. ~~**Make the daily schedule reliable.**~~ Done 2026-11-28: Google Cloud Scheduler starts the workflow (`workflow_dispatch`); GitHub's cron, which ran 9–12 h late, is only a backup and skips itself if a run already succeeded that day. Aligned to 06:45 UTC on 2026-12-16 so `/api/transparency` is not still the previous day. The backup cron in `sync.yml` is `45 6 * * *`; Cloud Scheduler job `vanta-sync-daily` uses the same schedule.
-6. **Finish the dbt move.** Gold marts for every Python-built table and a row-by-row shadow comparison in CI are done (2026-11-28; 14/14 tables identical on a live check). Since 2026-11-29 a sanity gate checks each mart against the Python rows before it's uploaded (PR #50). `treasury_reserve` was switched on 2026-12-07 after 7+ matching daily runs. Still open: the other tables in a few groups (snapshot tables next, `vanta_payouts` and burns last) ([plan](docs/dbt-duckdb-plan.md)). Prefect is no longer planned.
-7. **Chart already-synced data & expand Validator API metrics (next session).** Add dashboard charts for tables already synced to Dune (Evaluation Sales vs. Payouts & Buybacks, SN8 alpha burns & pool history, Evaluation Sales by Account Size, and `vanta_daily_history` trends), and add more metrics from the Vanta Validator API rather than relying on self-reported pass rates from `/api/transparency`.
+- **Dashboard charts for already-synced tables:** surface `dune/history.sql` (`vanta_daily_history` trends), monthly payouts, Evaluation Sales vs. Payouts & Buybacks (`vanta_cashflow_monthly`), `vanta_eval_sales_by_size`, and `taostats_sn8_pool_history` on the public dashboard.
+- **Expanded Validator API metrics:** add verified pass-rate and evaluation metrics from the Vanta Validator API once tier access permits.
+- **Retire Python row transforms:** migrate the daily history row, sanity baseline, and fallback path onto dbt gold marts so `sync_dune.py` handles extraction and landing only.
+- **Security:** see [SECURITY.md](SECURITY.md) for secret-handling practices and vulnerability reporting.
