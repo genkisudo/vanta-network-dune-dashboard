@@ -106,7 +106,7 @@ def _extra_mart_checks(cur, py):
     c, p = cur.get("eval_sales"), py.get("eval_sales")
     if c is not None and p is not None and c != p:
         bad.append(f"eval_sales differs from Python rows: {p:,} -> {c:,}")
-    for k in ("account_value_usd", "total_traders", "volume_30d_usd"):
+    for k in ("account_value_usd", "total_traders", "funded_traders", "volume_30d_usd"):
         c, p = cur.get(k), py.get(k)
         if c is not None and p and abs(c / p - 1) > s.SANITY_MAX_MOVE:
             bad.append(f"{k} moved {c / p - 1:+.0%} vs Python rows ({p:,.6g} -> {c:,.6g})")
