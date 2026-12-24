@@ -193,7 +193,7 @@ def dune(*args, dry=False):
     if calls[0]:
         time.sleep(GAP)
     calls[0] += 1
-    r = subprocess.run(cmd, capture_output=True, text=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
     if r.returncode != 0:
         raise RuntimeError(f"dune {args[0]} {args[1]} failed: {(r.stderr or r.stdout).strip()[:400]}")
     try:
