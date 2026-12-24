@@ -41,3 +41,7 @@ jobs:
         run: |
           BRONZE_PATH="$GITHUB_WORKSPACE/dbt/fixtures" DBT_TARGET=dev dbt/dbt.sh build
           uv run --no-sync python dbt/scripts/check_schemas.py --db dbt/dev.duckdb --compare-hashes /tmp/gold_hashes.json
+      - name: dbt standalone pipeline dry run (0 Dune calls)
+        env:
+          GITHUB_STEP_SUMMARY: ""
+        run: uv run --no-sync python dbt/scripts/upload_marts.py --standalone --no-dune --db dbt/dev.duckdb --target-dir dbt/target
