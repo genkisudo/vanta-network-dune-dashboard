@@ -15,7 +15,7 @@ Detailed probe notes, historical run logs, and background context moved out of `
   - Evaluation sales (`/api/transparency`) added: \$596,512.74 net from 2,462 sales since 2026-02-25 (daily rows summed exactly; one untagged `sizeUsd: null` bucket had 20 sales / \$15,648). Confirmed `/data/transparency.json` is a stale fallback copy (2026-11-18: \$514,717 / 2,218 sales).
   - Hyperliquid vault (`hl_vault_snapshot`) probed: \$85,260, PnL −\$42, 10% commission.
   - Base USDC proof query (`verify_payouts` 9207337) first run: 329/329 Base payouts, \$954,219 (within \$10 tolerance; 2 txs differed by \$8.88 and \$0.40).
-  - `traders_daily.sql` (query 9207145) removed from dashboard layout (file remains).
+  - `traders_daily.sql` (query 9207145) removed from dashboard layout (file deleted 2026-12-24).
   - Two fetch threads + `state/dune_tables.json` hash skip + `sanity_check()` + "Sync alert" issue + `ci.yml` + Cloud Scheduler primary trigger added.
   - Prefect dropped: Cloud Scheduler + guarded GitHub cron, 429/5xx retry loops, job summary + GitHub alerts, and dbt + `sanity_check()` cover all needs without extra infrastructure.
 

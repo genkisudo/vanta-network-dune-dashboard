@@ -193,11 +193,13 @@ class Publish(unittest.TestCase):
         except ImportError:
             self.skipTest("sqlglot not installed")
         cols_by_key = {}
-        for key, _, _, opts in p.QUERIES:
-            with open(os.path.join(p.HERE, key + ".sql"), encoding="utf-8") as f:
+        for fname in sorted(f for f in os.listdir(p.HERE) if f.endswith(".sql")):
+            key = fname[:-4]
+            with open(os.path.join(p.HERE, fname), encoding="utf-8") as f:
                 stmt = sqlglot.parse_one(f.read(), read="trino")
-            sql_cols = {e.alias_or_name for e in stmt.expressions}
-            cols_by_key[key] = sql_cols
+            cols_by_key[key] = {e.alias_or_name for e in stmt.expressions}
+        for key, _, _, opts in p.QUERIES:
+            sql_cols = cols_by_key[key]
             if "columns" in opts:
                 self.assertEqual({c["name"] for c in opts["columns"]}, sql_cols, f"{key}: table viz columns drift")
             else:
