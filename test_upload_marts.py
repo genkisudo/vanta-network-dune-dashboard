@@ -169,6 +169,8 @@ class UploadMarts(unittest.TestCase):  # unittest needs one class; the tests the
 
     def test_timestamps_formatted_like_the_sync(self):
         self.assertEqual(um.to_json(dt.datetime(2026, 11, 28, 6, 17, 1)), "2026-11-28T06:17:01Z")
+        tz_plus2 = dt.timezone(dt.timedelta(hours=2))
+        self.assertEqual(um.to_json(dt.datetime(2026, 11, 28, 8, 17, 1, tzinfo=tz_plus2)), "2026-11-28T06:17:01Z")
 
     def test_conviction_history_gate_catches_truncated_mart(self):
         with tempfile.TemporaryDirectory() as d:
@@ -266,6 +268,29 @@ class SchemaParity(unittest.TestCase):
         errs = cs.check_shadow_list(tables={"a": (), "b": ()}, shadow_tables=["a"])
         self.assertEqual(len(errs), 1)
         self.assertIn("missing=['b']", errs[0])
+
+    def test_mart_hashes_is_deterministic_and_detects_change(self):
+        import duckdb
+        tables = {"demo_mart": ("desc", [])}
+        with tempfile.TemporaryDirectory() as d:
+            db = os.path.join(d, "t.duckdb")
+            con = duckdb.connect(db)
+            con.execute("create schema gold")
+            con.execute("create table gold.demo_mart (id int, val double)")
+            con.execute("insert into gold.demo_mart values (1, 10.5), (2, 20.0)")
+            con.close()
+            h1 = cs.mart_hashes(db, tables=tables)
+            # Re-insert in reverse order -> hash stays identical
+            con = duckdb.connect(db)
+            con.execute("delete from gold.demo_mart")
+            con.execute("insert into gold.demo_mart values (2, 20.0), (1, 10.5)")
+            con.close()
+            self.assertEqual(cs.mart_hashes(db, tables=tables), h1)
+            # Mutate a value -> hash changes
+            con = duckdb.connect(db)
+            con.execute("update gold.demo_mart set val = 99.0 where id = 1")
+            con.close()
+            self.assertNotEqual(cs.mart_hashes(db, tables=tables), h1)
 
 
 if __name__ == "__main__":

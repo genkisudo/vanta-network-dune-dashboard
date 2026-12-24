@@ -4,6 +4,8 @@ import os
 import time
 import requests
 
+from vanta_sync.units import retry_after_seconds
+
 log = logging.getLogger("sn8sync")
 
 BASE = "https://api.taostats.io"
@@ -34,8 +36,9 @@ def taostats_get(path, params, *, last_call, stats, raw_save_fn,
             log.warning("slow Taostats call %s: %.0fs", path, time.time() - t)
         if r.status_code == 429:
             if attempt < max_429_retries:
-                log.warning("429 from Taostats on %s, backing off 60s (attempt %d)", path, attempt + 1)
-                time.sleep(60)
+                backoff = retry_after_seconds(r)
+                log.warning("429 from Taostats on %s, backing off %ss (attempt %d)", path, backoff, attempt + 1)
+                time.sleep(backoff)
                 continue
             break
         if r.status_code >= 500 and attempt < 2:

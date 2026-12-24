@@ -39,7 +39,7 @@ def compare(con, shadow_dir, table):
     try:
         cur = con.execute(f"select * from gold.{table}")
         cols = [d[0] for d in cur.description]
-        mart = [dict(zip(cols, r)) for r in cur.fetchall()]
+        mart = [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
     except duckdb.Error as e:
         mart, cols = None, []
         if not os.path.exists(path):
@@ -61,7 +61,7 @@ def compare(con, shadow_dir, table):
     if a != b:
         only_a, only_b = list((a - b).elements()), list((b - a).elements())
         ex = next(iter(only_a), None), next(iter(only_b), None)
-        diff = [f"{c}: {x!r} vs {y!r}" for c, x, y in zip(keep, *ex) if x != y] if all(ex) else []
+        diff = [f"{c}: {x!r} vs {y!r}" for c, x, y in zip(keep, *ex, strict=True) if x != y] if all(ex) else []
         return "mismatch", f"{len(only_a)} of {len(sent)} rows differ" + (f" (e.g. {'; '.join(diff[:3])})" if diff else "")
     return "match", f"{len(sent)} rows identical"
 
