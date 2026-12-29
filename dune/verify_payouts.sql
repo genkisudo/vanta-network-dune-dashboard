@@ -18,7 +18,10 @@ chain AS (
     WHERE blockchain = 'base'
       AND block_date >= DATE '2026-06-01'
       AND contract_address = 0x833589fcd6edb6e08f4c7c32d4f71b54bda02913  -- USDC on Base
-      AND "from" = 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3              -- payout wallet
+      AND "from" IN (
+          0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3,  -- primary payout wallet
+          0x68f1e7e4f72fbb32b66e74a6f123a5acba2dbfa2   -- secondary payout wallet
+      )
       AND tx_hash IN (SELECT tx_hash FROM ledger)
     GROUP BY 1
 ),

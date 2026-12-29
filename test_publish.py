@@ -209,6 +209,17 @@ class Publish(unittest.TestCase):
             self.assertIn(opts["counterColName"], cols_by_key[qkey],
                           f"tile {tkey} references missing column {opts['counterColName']} in {qkey}.sql")
 
+    def test_base_payout_wallets_present_in_sql(self):
+        wallets = (
+            "0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3",
+            "0x68f1e7e4f72fbb32b66e74a6f123a5acba2dbfa2",
+        )
+        for fname in ("kpis.sql", "verify_payouts.sql"):
+            with open(os.path.join(p.HERE, fname), encoding="utf-8") as f:
+                sql = f.read().lower()
+            for w in wallets:
+                self.assertIn(w, sql, f"{fname} missing Base payout wallet {w}")
+
 
 if __name__ == "__main__":
     unittest.main()

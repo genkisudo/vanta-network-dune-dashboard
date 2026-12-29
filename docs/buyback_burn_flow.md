@@ -41,7 +41,8 @@ Source: `github.com/taoshidev/vanta-network` at commit `95b0c0f`.
 | Unlabelled sender of `transfer_in` to the buyback | `5EUkfavMvLF5vCnpB1NFQz3UXjJj5YcZnRiTmrWQafYpgeE1` | Bittensor | https://taostats.io/account/5EUkfavMvLF5vCnpB1NFQz3UXjJj5YcZnRiTmrWQafYpgeE1 |
 | Collateral contract (records) | `0xdb2e064f877b27Fcc83fb0DE98e718785aEdd072` | Bittensor EVM | https://evm.taostats.io/address/0xdb2e064f877b27Fcc83fb0DE98e718785aEdd072 |
 | Contract's own Substrate address (derived, see below) | `5Dtfjzq7hMQvC1wz9WDyNCgBdsLovcVKYWhnGuMwv66Wq66w` | Bittensor | https://taostats.io/account/5Dtfjzq7hMQvC1wz9WDyNCgBdsLovcVKYWhnGuMwv66Wq66w |
-| Base USDC payout wallet | `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3` | Base | https://basescan.org/address/0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 |
+| Base USDC payout wallet (primary) | `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3` | Base | https://basescan.org/address/0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 |
+| Base USDC payout wallet (secondary) | `0x68F1E7e4f72fBB32b66E74A6f123a5ACbA2dbfA2` | Base | https://basescan.org/address/0x68F1E7e4f72fBB32b66E74A6f123a5ACbA2dbfA2 |
 
 ## Flow
 

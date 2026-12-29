@@ -46,7 +46,7 @@
       "text": "## Evaluation Sales\n---\n**Evaluation sales** = Vanta's net sales of trader evaluations since 2026-02-25, card and crypto, as self-reported on its [transparency page](https://www.vantatrading.io/transparency) (not verifiable on-chain). Synced daily; the current week is partial."
     },
     {
-      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha \u00d7 pool price \u00d7 TAO/USD, Taostats) plus live USDC in Base payout wallet `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3` (Dune Base data).\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.\n- **Locked in conviction** = SN8 alpha the owner wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` has locked to its own hotkey (Taostats). The lock is already inside the treasury. Perpetual: it cannot be unstaked, and the conviction score equals the locked alpha. USD = locked TAO \u00d7 TAO/USD. Other wallets' locks are not included.",
+      "text": "## Reserve & Treasury\n---\n- **On-chain reserve** = SN8 alpha in reserve wallet `5EBzTWPQxHR1f4fYMTvz1ohtworfFJvYgd5YXZofiQrEmuYn` (alpha \u00d7 pool price \u00d7 TAO/USD, Taostats) plus live USDC in Base payout wallets `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3` and `0x68F1E7e4f72fBB32b66E74A6f123a5ACbA2dbfA2` (Dune Base data).\n- **Treasury reserve** = everything held by Vanta wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` (free TAO + alpha on all subnets); separate from the on-chain reserve.\n- **Locked in conviction** = SN8 alpha the owner wallet `5F6tnxzAAxbhaWRmeUmB63JEM3VXBNSmqb3AwYJVDStQjw8y` has locked to its own hotkey (Taostats). The lock is already inside the treasury. Perpetual: it cannot be unstaked, and the conviction score equals the locked alpha. USD = locked TAO \u00d7 TAO/USD. Other wallets' locks are not included.",
       "position": {
         "row": 65,
         "col": 0,
@@ -82,7 +82,7 @@
       }
     },
     {
-      "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer. Base USDC payouts are verified against on-chain transfers from Vanta's payout wallet (`0xdfbe\u20261ab3`). SN8 payouts on Bittensor are traced in two hops: Vanta's miner wallet (`5EBzTWPQ\u2026`) \u2192 a per-trader wallet \u2192 the trader; both transactions are linked.\n\n**Verification, largest payouts and live feed below.**",
+      "text": "## Proof of Payments\n---\nEvery row is an on-chain payout from Vanta's public ledger, with a link to the transaction on its block explorer. Base USDC payouts are verified against on-chain transfers from Vanta's payout wallets (`0xdfbe\u20261ab3`, `0x68F1\u2026bfA2`). SN8 payouts on Bittensor are traced in two hops: Vanta's miner wallet (`5EBzTWPQ\u2026`) \u2192 a per-trader wallet \u2192 the trader; both transactions are linked.\n\n**Verification, largest payouts and live feed below.**",
       "position": {
         "row": 113,
         "col": 0,
