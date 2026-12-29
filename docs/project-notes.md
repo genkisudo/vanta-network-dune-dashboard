@@ -32,7 +32,7 @@ Detailed probe notes, historical run logs, and background context moved out of `
 ## Dashboard IDs Reference
 
 Full source of truth is `dune/ids.json` and `dune/dashboard.json`. Key IDs:
-- Dashboard: `223302` (`https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve`)
+- Dashboard: `223302` (`https://dune.com/blockchain_explorators/vanta-network`)
 - `locks_burns`: query `9303795` / viz `13363426`, tiles `tile_locked_burned` `13363436`, `tile_locked_burned_30d` `13363437`, `tile_pct_max_supply` `13363439`
 - `locks_burns_monthly`: query `9303801` / viz `13363430`; `burns_monthly`: query `9303802` / viz `13363432`
 - `kpis`: query `9168090` / viz `13221006`, tiles `tile_total_paid` `13223426`, `tile_total_paid_all` `13235667`, `tile_reserve` `13223427`

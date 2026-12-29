@@ -1,7 +1,7 @@
 # Vanta Trading Payouts & Reserve: Dune Dashboard
 
 Tracks **Vanta Trading** (Bittensor subnet 8) trader payouts and the on-chain reserve, and publishes them to a public Dune dashboard:
-**https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve**
+**https://dune.com/blockchain_explorators/vanta-network**
 
 Dune doesn't index Bittensor, so a small Python sync pulls the data from APIs and uploads it to Dune as tables.
 

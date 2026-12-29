@@ -5,7 +5,7 @@ Historical run logs, probe details, and backlog live in `docs/project-notes.md`.
 
 ## Goal & Architecture
 Track **Vanta Trading payouts** (Vanta's public ledger), **evaluation sales** (self-reported, `/api/transparency`), **Hyperliquid vault**, **validator network stats**, and **Bittensor SN8** market/reserve/treasury/buyback/conviction/burn data (Taostats `/v1` API, since Dune doesn't index Bittensor) on a public Dune dashboard:
-- Dashboard: https://dune.com/blockchain_explorators/vanta-trading-payouts-reserve (id `223302`)
+- Dashboard: https://dune.com/blockchain_explorators/vanta-network (id `223302`)
 - Repo: `genkisudo/vanta-network-dune-dashboard` (public)
 - Pipeline: `sync_dune.py` fetches APIs, lands raw gzipped responses, runs sanity checks, writes `shadow_out/*.ndjson` + `history_out/*.json`. In CI, `dbt` (Core 1.12 + DuckDB) builds all 17 gold marts from the raw landing, compares them with `shadow_out/`, and `dbt/scripts/upload_marts.py` uploads all 17 tables (`DBT_TABLES`) to Dune (falling back to Python rows per table on any dbt error/gate failure).
 
