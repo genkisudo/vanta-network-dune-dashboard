@@ -80,9 +80,9 @@ Every table except `vanta_daily_history` is **fully replaced** (create-if-missin
 - Formatting lives in SQL (`round(...)`, volume in \$B); every column must be listed in `publish.py` `cols(...)`. Exact medians use sorted arrays. No `FILTER` on window functions in DuneSQL (use `CASE`).
 - Dune scheduled refresh runs daily at **08:00–08:30 UTC** (after the 06:45 UTC sync). After manual `publish.py`, run changed queries once (`dune query run <id>`) so logged-out visitors see fresh results.
 - **Key metric formulas** (full definitions in `docs/metrics.md`):
-  - Dashboard reserve (`dune/kpis.sql`) = `vanta_reserve_snapshot.total_usd` + Base USDC balance of `0xdfbe…1ab3` (from Dune `tokens.transfers` with partition filters).
+  - Dashboard reserve (`dune/kpis.sql`) = `vanta_reserve_snapshot.total_usd` + combined Base USDC balance of `0xdfbe…1ab3` and `0x68F1…bfA2` (from Dune `tokens.transfers` with partition filters).
   - Buyback (`dune/buyback.sql`): *Lifetime assets received* = Σ `usd_value` of `buy` + `transfer_in`; *Alpha deployed (USD)* = Σ `usd_value` of `transfer_out`.
-  - Base USDC proof (`dune/verify_payouts.sql`): matches `vanta_payouts` Base rows to `tokens.transfers` from `0xdfbe…1ab3` within \$10.
+  - Base USDC proof (`dune/verify_payouts.sql`): matches `vanta_payouts` Base rows to `tokens.transfers` from `0xdfbe…1ab3` or `0x68F1…bfA2` within \$10.
   - SN8 proof (`dune/sn8_payouts.sql`): reads `vanta_sn8_payout_verification`, excludes `to_vanta_wallet`.
 
 ## Wallets
@@ -94,7 +94,8 @@ Every table except `vanta_daily_history` is **fully replaced** (create-if-missin
 | Burn coldkey | `INTERNAL` | `5EjfvkK5…7jc5` (see `vanta_sync/schemas.py` / `sync_dune.py`) |
 | Alpha distribution wallet | `DISTRIBUTION` (not in `INTERNAL`) | `5FX6TJDEeJ2yYfC7uhaVDE6tBo6aAGNhfpHkeCJHFH5oEhk2` |
 | Buyback funder (sends TAO to buyback) | — | `5FqLi5EG1XJSjWRJrwGDkAFKHKcKPoaibdTSCm8ECCozM2T6` (fed by relay `5Dit66Ph…Hr9Hh`, see `docs/buyback_funding.md`) |
-| Base USDC payout wallet | — | `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3` |
+| Base USDC payout wallet (primary) | — | `0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3` |
+| Base USDC payout wallet (secondary) | — | `0x68F1E7e4f72fBB32b66E74A6f123a5ACbA2dbfA2` |
 | Base USDC eval sweep wallet (shared processor — do NOT sum as eval sales) | — | `0xEd1ef9054A7E3A3F1274F3d5e5445d2fbe8Ef509` |
 | Collateral contract (Bittensor EVM) | — | `0xdb2e064f877b27Fcc83fb0DE98e718785aEdd072` |
 | Hyperliquid Net Exposure Vault | — | `0x5580ac4f…57b1` |

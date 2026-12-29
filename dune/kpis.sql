@@ -5,7 +5,7 @@
 --   Bank (Stripe) payouts are not included. Cross-check: payoutjunction.com/firms/vanta-trading.
 -- All rails: Vanta's own lifetime counter (verify.json counters.paid_to_date_usd), on-chain + bank (Stripe), since 2026-04-07.
 -- Reserve: almost all SN8 alpha in reserve wallet 5EBz...uYn (Taostats, alpha x pool price x TAO/USD).
---   Base payout-wallet USDC (0xdfbe...1ab3, Dune's native Base data) was only about $59 on 2026-12-14.
+--   Base payout-wallet USDC (0xdfbe...1ab3 + 0x68f1...bfa2, Dune's native Base data) is added on top.
 -- Every CTE returns exactly one row, so the final SELECT reads them as scalar subqueries instead of CROSS JOINs.
 -- An empty reserve snapshot then shows NULL reserve columns instead of hiding the payout KPIs.
 WITH payout_stats AS (  -- one scan of the ledger for all payout KPIs
@@ -26,17 +26,19 @@ payout_median AS (  -- exact median (approx_percentile was ~15% off on small tab
           + element_at(sorted_amounts, cardinality(sorted_amounts) / 2 + 1)) / 2 AS median_usd
   FROM payout_stats
 ),
-base_wallet_usdc AS (  -- USDC balance of the Base payout wallet = inflows - outflows
+base_wallet_usdc AS (  -- combined USDC balance of the Base payout wallets = inflows - outflows (internal transfers net to 0)
   SELECT coalesce(sum(CASE
-      WHEN "to" = 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 AND "from" = 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 THEN 0
-      WHEN "to" = 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 THEN amount
+      WHEN "to" IN (0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3, 0x68f1e7e4f72fbb32b66e74a6f123a5acba2dbfa2)
+       AND "from" IN (0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3, 0x68f1e7e4f72fbb32b66e74a6f123a5acba2dbfa2) THEN 0
+      WHEN "to" IN (0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3, 0x68f1e7e4f72fbb32b66e74a6f123a5acba2dbfa2) THEN amount
       ELSE -amount
     END), 0) AS usdc
   FROM tokens.transfers
   WHERE blockchain = 'base'
-    AND block_date >= DATE '2026-03-20'  -- partition pruning; the wallet's first USDC transfer (checked 2026-11-22)
+    AND block_date >= DATE '2026-03-20'  -- partition pruning; primary wallet's first USDC transfer (checked 2026-11-22)
     AND contract_address = 0x833589fcd6edb6e08f4c7c32d4f71b54bda02913  -- native USDC on Base
-    AND ("to" = 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3 OR "from" = 0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3)
+    AND ("to" IN (0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3, 0x68f1e7e4f72fbb32b66e74a6f123a5acba2dbfa2)
+      OR "from" IN (0xdfbe85153cefe647fd3dfcc1273d2c6c062c1ab3, 0x68f1e7e4f72fbb32b66e74a6f123a5acba2dbfa2))
 ),
 all_rails AS (  -- 1-row snapshot of Vanta's official totals, incl. bank (Stripe) payouts
   SELECT paid_to_date_usd, rewards, bank_rewards, paying_since
